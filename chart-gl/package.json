@@ -1,6 +1,6 @@
 {
   "name": "chart-gl",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "A WebGL2 React chart library: one ChartGL component, extended by plugins.",
   "license": "MIT",
   "type": "module",
