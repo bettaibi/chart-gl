@@ -140,7 +140,7 @@ Relationships with actors: the **host application** imports the chart-gl package
 | Testing | Vitest (unit, type tests via `expectTypeOf`) | Explicitly opted in for this library (AD-011) |
 | Lint | ESLint with import-boundary rules | Enforces §7 |
 | Versioning / release | Changesets; npm trusted publishing with provenance | Semver changelog per release; no long-lived npm token |
-| Docs hosting | Vercel | User requirement since 2026-12-15, replacing Cloudflare Pages (AD-012); `chart-gl-doc/vercel.json` carries the team CSP, which doubles as a compatibility check |
+| Docs hosting | Vercel | User requirement since 2026-12-15, replacing Cloudflare Pages (AD-012); `chart-gl-doc/vercel.json` carries the team CSP plus `'unsafe-inline'` in `script-src` for Next's inline scripts (§11) |
 
 Not used, deliberately: `gl-matrix` (time-chart used it for a single `vec2.divide`), `@shared/ui` (not available; widgets are a non-goal), Tailwind or any CSS framework *inside the library* (consumers can't be required to install it, and the shadow root would isolate it anyway), runtime validation libraries in the library bundle.
 
@@ -411,7 +411,7 @@ The library has no authentication, accounts, secrets or network access, so its s
 - The library runs under the team's standard policy without changes. No `eval`, `new Function` or inline scripts, and shaders are strings compiled by WebGL, which CSP doesn't govern.
 - Styles are injected into each shadow root, which needs the `style-src 'unsafe-inline'` the team policy already allows.
 - Whether constructable stylesheets would let consumers run without `'unsafe-inline'` is an open question (§20).
-- The docs site ships the team's policy through `chart-gl-doc/vercel.json`, so every live example proves this compatibility on each deploy. Next.js's own inline scripts don't run under this policy in the static export (§20).
+- The docs site ships the team's policy through `chart-gl-doc/vercel.json` with one exception: `script-src 'self' 'unsafe-inline'`. Next.js's static export emits inline bootstrap and payload scripts that `script-src 'self'` blocks, so no page hydrated and every live example stayed blank. The exception was decided by the user on 2026-12-17, for the docs only; the team policy and the library's requirements are unchanged. `'unsafe-eval'` stays blocked, so the live examples still prove the library needs no `eval` or `new Function`, but they no longer prove it needs no inline scripts. `chart-gl-doc/scripts/verify-export.js` checks the policy on every build.
 
 **Resource exhaustion.**
 - Oversized input — a matrix beyond `MAX_TEXTURE_SIZE`, or data beyond available GPU memory — must fail with `ChartGLError('DATA_TOO_LARGE')` or a handled context loss, never a frozen tab.
@@ -561,7 +561,7 @@ The library has no telemetry and makes no network calls.
 - npm: deprecate the bad version and publish a fix as a patch. Unpublishing is restricted after 72 hours, so it is not a rollback plan.
 - Docs: Vercel's Instant Rollback points the production domain back to a previous deployment. On the Hobby plan, only the immediately previous one is available.
 
-**Docs headers.** `chart-gl-doc/vercel.json` carries the team CSP and security headers unchanged, for every path (§11).
+**Docs headers.** `chart-gl-doc/vercel.json` carries the team CSP and security headers for every path, with `'unsafe-inline'` added to `script-src` (§11).
 
 ## 17. Architectural decisions
 
@@ -751,17 +751,20 @@ An adapter accepts `{x, y}[]` input. Per-point metadata is looked up by index th
 
 **Revised 2026-12-15** — The user changed the docs host from Cloudflare Pages to Vercel. The static export, the team CSP and the API reference are unchanged.
 
+**Revised 2026-12-17** — The static export's inline scripts don't run under `script-src 'self'`. The user chose to allow `'unsafe-inline'` in the docs' `script-src` rather than per-page hashes or dropping the static export (§11).
+
 **Context** — Every component must be documented (requirement 8). The docs must be hosted on Vercel and ship the team's strict CSP. The docs have no server-side needs.
 
 **Decision** — Next.js + Nextra with `output: 'export'`, served by Vercel as plain static files, with the team CSP and security headers in `chart-gl-doc/vercel.json`. Hand-written guides and example pages, plus a TypeDoc-generated API reference. Production docs deploy on release; previews deploy on every PR through Vercel's GitHub integration.
 
 **Alternatives considered** —
 - *Cloudflare Pages:* the team platform and the original choice; replaced by the user's hosting requirement.
-- *Next.js on Vercel without the static export:* would allow server features, including per-request CSP nonces for Next's inline scripts, at the cost of rendering every page on request. Not adopted so far; it is one of the CSP options in §20.
+- *Next.js on Vercel without the static export:* would allow server features, including per-request CSP nonces for Next's inline scripts, at the cost of rendering every page on request. Not adopted; the docs allow `'unsafe-inline'` instead (§11).
+- *Per-page script hashes generated at build time:* keeps `'unsafe-inline'` out, but needs per-route headers written through Vercel's Build Output API. Not adopted for now; it remains the way to tighten the docs CSP later.
 - *GitHub Pages:* can't set response headers, so no CSP.
 - *Storybook alongside Nextra:* a second site to maintain for examples the docs already run.
 
-**Reasoning** — Vercel is the required host. The static export keeps the docs free of server code, and shipping the team CSP makes the docs a standing CSP compatibility test.
+**Reasoning** — Vercel is the required host. The static export keeps the docs free of server code, and shipping the team CSP (with inline scripts allowed) makes the docs a standing CSP compatibility test for everything but inline scripts. The docs have no sign-in and no user content, which limits what `'unsafe-inline'` exposes.
 
 **Consequences** — No server features (ISR, API routes) in the docs. The team conventions' Cloudflare `_headers` guidance doesn't apply to the docs; the same policy lives in `vercel.json`. TSDoc quality becomes a documentation requirement, and reviewers treat missing TSDoc on exports as incomplete.
 
@@ -852,7 +855,7 @@ Items the user confirmed on 2026-12-15 are marked ✓; the rest were decided her
 | Is the npm name `chart-gl` available, or is a scope (`@<scope>/chart-gl`) needed? | Package name in `package.json`, docs install snippets | Run `npm view chart-gl` before scaffolding |
 | Can the library avoid `style-src 'unsafe-inline'` via constructable stylesheets (`adoptedStyleSheets`) across target browsers, for consumers with stricter CSPs than the team's? | Nothing in v1 (the team CSP allows inline styles); blocks claiming strict-CSP support | Researcher: CSP treatment of constructable stylesheets per browser |
 | Which Next.js major does the current Nextra release support? | Docs scaffold | Check Nextra's peer dependencies at scaffold time |
-| Next.js's inline bootstrap and payload scripts are blocked by the team CSP (`script-src 'self'`, no nonce or hash) in the static export, so docs pages don't hydrate. Verified locally in FEAT-001. Which fix: per-page script hashes in `vercel.json`, a post-build step that moves the scripts into files, `'unsafe-inline'` for the docs only, dropping the static export for per-request nonces on Vercel, or another docs framework? | FEAT-001's CSP acceptance criteria; every interactive example on a deployed docs site | Architect decision; options in `docs/features/things-to-flag.md` (FEAT-001, item 1) |
+| ~~Next.js's inline bootstrap and payload scripts are blocked by the team CSP in the static export~~ **Resolved 2026-12-17:** the docs allow `'unsafe-inline'` in `script-src` (§11, AD-012) | — | User decision; per-page hashes remain the option to tighten it later |
 | How does a release trigger the production docs deploy on Vercel? `vercel.json` turns off Git deployments of `main`. Options include deploying from the release workflow with the Vercel CLI, a Vercel deploy hook, or a production branch that the release workflow updates | FEAT-036's production docs deploy | Architect, when FEAT-036 is specified |
 | What accessibility is expected — an accessible name and summary per chart, keyboard navigation of data points, data-table fallbacks? | Nothing structural now; adding ARIA attributes and a summary slot later is contained to `react/` and the legend/tooltip plugins | User decision; not stated in the brief |
 | Will any page need more than ~16 GPU charts live at once? | Whether the shared-context renderer (AD-008) moves into scope | User or product decision once dashboard use cases are known |

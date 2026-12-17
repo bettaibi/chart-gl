@@ -79,7 +79,7 @@ The docs site is hosted on Vercel, which isn't connected yet. `chart-gl-doc/verc
 - build the package, then the docs
 - serve `out/` as plain static files (`"framework": null`)
 - add a trailing slash to page paths
-- send the team CSP and security headers on every response
+- send the team CSP and security headers on every response. The docs' `script-src` also allows `'unsafe-inline'`, because Next.js's static export uses inline scripts and pages don't hydrate without them
 - turn off Vercel's deployments of `main`, so connecting the project never publishes production docs. Production docs deploy only on a release, through the release pipeline (FEAT-036).
 
 Once the project is connected, Vercel's GitHub integration deploys a preview of every pull request and comments its URL on the pull request. A pull request from a fork waits until a team member authorizes its deployment. The repository holds no deploy credentials.

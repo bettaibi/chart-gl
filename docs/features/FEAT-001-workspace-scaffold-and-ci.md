@@ -54,7 +54,7 @@ This feature creates the two projects every other feature lands in: the `chart-g
 
 10. The docs site is Next.js (App Router) with Nextra's docs theme, configured for static export (`output: 'export'`, AD-012).
 11. Navigation has the content sections of Architecture §13: Getting started, Concepts, Charts, Plugins, Guides and API reference. Sections may hold a stub page until their owning features fill them.
-12. `chart-gl-doc/vercel.json` sends the team CSP and security headers unchanged on every path (Architecture §16, Docs headers). The policy includes `script-src 'self'`, `style-src 'self' 'unsafe-inline'` and `worker-src 'self' blob:` (Architecture §4).
+12. `chart-gl-doc/vercel.json` sends the team CSP and security headers on every path (Architecture §16, Docs headers). The policy includes `script-src 'self' 'unsafe-inline'` (the docs-only exception, Architecture §11), `style-src 'self' 'unsafe-inline'` and `worker-src 'self' blob:` (Architecture §4).
 13. Production docs builds emit no source maps and strip `console` output (Architecture §11, Build hygiene).
 14. Custom example controls use Tailwind and dandy-ui. *Assumption (Architecture §19):* if dandy-ui's CSS conflicts with the Nextra theme, plain Tailwind is used instead; the impact stays inside the docs.
 15. The docs site imports the package only by name (`chart-gl`), never by a path inside `chart-gl/src` (Architecture §7, §13).

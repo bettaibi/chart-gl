@@ -7,7 +7,15 @@ import { join, relative } from 'node:path';
 const SITE_ROOT = join(import.meta.dirname, '..');
 const OUT_DIR = join(SITE_ROOT, 'out');
 const SECTIONS = ['getting-started', 'concepts', 'charts', 'plugins', 'guides', 'api'];
-const REQUIRED_CSP_SOURCES = ["script-src 'self'", "style-src 'self' 'unsafe-inline'", "worker-src 'self' blob:"];
+// The docs allow inline scripts: Next.js's static export emits inline bootstrap and payload scripts,
+// and without this no page hydrates (things-to-flag FEAT-001 item 1). Docs only: the team policy is unchanged.
+const REQUIRED_CSP_SOURCES = [
+  "script-src 'self' 'unsafe-inline';",
+  "style-src 'self' 'unsafe-inline'",
+  "worker-src 'self' blob:",
+];
+// Eval stays blocked, so the live examples still prove the library needs no eval or new Function.
+const FORBIDDEN_CSP_SOURCES = ["'unsafe-eval'", "'wasm-unsafe-eval'", '*'];
 
 const files = readdirSync(OUT_DIR, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
@@ -36,6 +44,9 @@ if (!existsSync(vercelConfigPath)) {
   if (!csp) problems.push('vercel.json sets no Content-Security-Policy for every path ("source": "/(.*)")');
   for (const source of REQUIRED_CSP_SOURCES) {
     if (csp && !csp.includes(source)) problems.push(`the CSP is missing "${source}"`);
+  }
+  for (const source of FORBIDDEN_CSP_SOURCES) {
+    if (csp && csp.split(/[\s;]+/).includes(source)) problems.push(`the CSP must not allow ${source}`);
   }
 }
 
@@ -107,20 +118,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-// Inline scripts are blocked by `script-src 'self'` (no nonce or hash). Reported, not failed:
-// whether the docs keep the unchanged team CSP is an open architecture question (FEAT-001 §20).
 const pages = files.filter((file) => file.endsWith('.html'));
-const inlineScripts = pages.reduce(
-  (count, file) =>
-    count +
-    [...readFileSync(file, 'utf8').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].filter(
-      ([, attributes, body]) => !/\bsrc=/.test(attributes) && body.trim() !== '',
-    ).length,
-  0,
-);
 console.log(`Docs export check passed (${pages.length} pages).`);
-if (inlineScripts > 0) {
-  console.log(
-    `Note: ${inlineScripts} inline <script> blocks across ${pages.length} pages; the team CSP (script-src 'self') blocks them.`,
-  );
-}

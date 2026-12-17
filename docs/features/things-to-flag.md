@@ -4490,6 +4490,10 @@ One test adopts real 10M-point arrays, which allocates about 120 MB in the test 
 
 ### 1. The static docs export does not run under the unchanged team CSP
 
+**Resolved 2026-12-17.** On the first Vercel deployment every chart was blank in Chrome and Firefox, as predicted below. The user chose to allow `'unsafe-inline'` in the docs' `script-src` (`chart-gl-doc/vercel.json`); Architecture §11 and AD-012 record it. `chart-gl-doc/scripts/verify-export.js` now requires `script-src 'self' 'unsafe-inline'` and fails if the policy allows `'unsafe-eval'`, `'wasm-unsafe-eval'` or `*`. Served locally with the new headers, `/charts/area-chart/` renders its chart in headless Chrome with no CSP violations; with the old headers it reports 54 and the chart is blank. Still to check: the deployed site in Chrome, Firefox and Safari. Per-page build-time hashes remain the way to drop `'unsafe-inline'` later.
+
+The original finding:
+
 This answers the spec's open question on Next.js inline scripts. I served `chart-gl-doc/out` locally with the headers from `chart-gl-doc/vercel.json` and loaded every page in headless Chrome. All 8 pages report `script-src-elem` violations (12 to 16 per page), and the live example doesn't respond to a click, because React never hydrates. The same export served without the CSP header has no violations, and the example counts clicks.
 
 The blocked scripts are next-themes' theme script, Turbopack's bootstrap and Next's `self.__next_f.push(…)` RSC payloads. The payloads differ per page and change with every content edit. This was checked locally, not on a Vercel preview, because the Vercel project isn't connected yet.
