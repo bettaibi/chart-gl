@@ -1,0 +1,26 @@
+{
+  "skill_name": "product-planner",
+  "evals": [
+    {
+      "id": 0,
+      "name": "decompose-from-architecture",
+      "prompt": "The architecture doc is done (docs/architecture/Architecture.md) for our team expense-tracking app — employees submit expenses with receipt photos, managers approve or reject, finance exports approved ones monthly. Can you break this into features we can start picking up? I want one file per feature so people can grab them independently.",
+      "expected_output": "Multiple FEAT-NNN files under docs/features/, sliced as vertical behaviours (submit expense, approve/reject, monthly export...) rather than frontend/backend pairs. Each with both scope flags set, numbered functional requirements, Given/When/Then acceptance criteria covering non-happy paths, error scenarios, dependencies with stated reasons, out-of-scope, and a definition of done distinct from the acceptance criteria. Receipt upload should surface real security requirements (file type/size validation, ownership). No code written.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "scope-flags-on-existing-api",
+      "prompt": "Small one — we want to add a 'last active' column to the team members table on the admin page, and let admins sort by it. Can you spec that out for the team?",
+      "expected_output": "Inspects the repo/API before deciding scope. If the endpoint already returns the field, the spec should be frontend: required / backend: not-required with the existing endpoint named and an explicit 'no backend implementation required' sentence — rather than reflexively marking backend required because data is involved. If the field isn't available, backend: required with the delta specified. Either way the reasoning should be visible and grounded in what was actually checked.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "requirement-conflicts-with-architecture",
+      "prompt": "Next up we need offline mode — field staff are in warehouses with no signal, so they should be able to create and edit inspection reports offline and have everything sync when they reconnect. Spec it out. Architecture.md says we're a server-rendered app with all state in Postgres and no client-side persistence.",
+      "expected_output": "Recognises the requirement cannot be delivered inside the documented architecture, names the conflict explicitly (server-rendered + no client persistence vs offline create/edit + sync), explains what would have to change, and records it as an architectural concern for the user to route back to the Architect. Must NOT silently redesign the architecture or invent a client-side persistence strategy and spec features on top of it. May still spec what is legitimately possible, clearly marked as blocked on the architectural decision.",
+      "files": []
+    }
+  ]
+}

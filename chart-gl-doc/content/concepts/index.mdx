@@ -1,0 +1,11 @@
+# Concepts
+
+How chart-gl fits together. Each page is a short explanation with a live example.
+
+- [Plugins](/concepts/plugins/): everything a chart draws or does is a plugin, listed in one array whose order is draw order.
+- [Viewport](/concepts/viewport/): the single owner of what part of the data is visible, with the `auto`, `fixed` and `follow` modes and constraints.
+- [Series and data](/concepts/series-and-data/): series, the stores that hold their data, typed arrays adopted by reference, and streaming at either end.
+- [Coordinates](/concepts/coordinates/): Cartesian and polar charts, and how the chart types decide which one a chart is.
+- [React and the imperative API](/concepts/react-and-the-handle/): configuration through props, streaming through the handle, and typed events.
+- [Theming](/concepts/theming/): the `--chartgl-*` CSS custom properties, `::part()` styling, palettes, and `refreshTheme()`.
+- [Errors, WebGL and context loss](/concepts/errors-and-webgl/): `ChartGLError` codes, `onError`, the WebGL2 requirement, the per-page context limit and recovery after a context loss.

@@ -1,0 +1,152 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Attention heatmap
+
+`attentionHeatmap()` draws a transformer attention matrix as a grid of cells on the GPU. Query tokens run down the y axis, key tokens along the x axis, and each cell is coloured by its weight through a colormap. Hover a cell to read both tokens and the weight. Matrices up to 4096 × 4096 still pan and zoom smoothly.
+Every option is listed in the generated [`AttentionHeatmapOptions` reference](/api/interfaces/AttentionHeatmapOptions/), and the factory in [`attentionHeatmap`](/api/functions/attentionHeatmap/).
+
+<Callout type="warning">
+  **chart-gl doesn't compute attention.** It doesn't run a model, average heads or normalise rows. Pass the weights your model produced, and the chart draws them as they are.
+</Callout>
+
+## A minimal heatmap
+
+Pass `attentionHeatmap()` in `plugins`, and a series whose data is a matrix store holding the weights and the tokens. Add [`chartTicks`](/plugins/chart-ticks/) to show the tokens on both axes, and [`chartTooltip`](/plugins/chart-tooltip/) to read a cell on hover. This example adds [`chartZoom`](/plugins/chart-zoom/) and [`chartPan`](/plugins/chart-pan/) too.
+
+The weights are generated in the example: random logits with a pull towards the previous token, softmaxed under a causal mask. Keys after each query have a weight of 0.
+
+<LiveExample name="attention-heatmap-tokens" />
+
+## Data
+
+Each series holds a matrix store, created with [`createMatrixStore`](/api/functions/createMatrixStore/). The heatmap draws every series with a matrix store, or only the series listed in its `series` option.
+
+```tsx
+import { attentionHeatmap, ChartGL, chartTicks, chartTooltip, createMatrixStore } from 'chart-gl';
+
+const tokens = ['The', 'cat', 'sat', 'down'];
+const attention = createMatrixStore({
+  values: weights, // a Float32Array of tokens.length × tokens.length weights
+  rows: tokens.length, // one row per query token
+  columns: tokens.length, // one column per key token
+  rowLabels: tokens,
+  columnLabels: tokens,
+});
+
+<ChartGL
+  plugins={[attentionHeatmap(), chartTicks(), chartTooltip()]}
+  series={[{ id: 'head-0', name: 'Layer 1, head 1', data: attention }]}
+/>
+```
+
+- **`values` is row-major.** The weight of query `r` for key `c` is at `values[r * columns + c]`. Its length must be `rows × columns`.
+- **Labels are optional.** Without them, the axes and the tooltip show row and column numbers. Tokens may repeat, as "the" does in most sentences: cells are identified by their row and column, never by their label.
+- **Rows and columns may differ**, as in cross-attention, where queries come from one sequence and keys from another. Each axis then shows its own tokens.
+- **A `Float32Array` is adopted by reference, not copied.** Don't change it after passing it in: replace the matrix instead, as in [Switching heads and layers](#switching-heads-and-layers).
+- **A store belongs to one series of one chart.** Create it in the component that renders the chart, for example with `useMemo`, rather than as a module constant that two mounted charts would share.
+
+A matrix whose `values` has the wrong length, or whose label lists don't match the row or column count, is rejected when the store is created or replaced: `createMatrixStore` and `replace` throw a `ChartGLError` with code `INVALID_DATA`. A 0 × 0 matrix, or a chart with no series, draws nothing and reports nothing, and hovering it shows nothing.
+
+## Axes and orientation
+
+The heatmap puts both axes in `index` mode. Each cell fills the unit square around its position:
+
+- **Column `c`**, key token `c`, is centred on `x = c`, from the left.
+- **Row `r`**, query token `r`, is centred on `y = -r`, so row 0 is at the top, as a printed matrix reads. Set `rowOrigin: 'bottom'` to put row 0 at the bottom instead: row `r` is then centred on `y = r`.
+
+With the default `auto` axes, the view spans the whole matrix. `chartTicks` labels x with the key tokens and y with the query tokens. Labels are thinned so they never overlap: when there are too many tokens for the space, only every 2nd, 5th, 10th, 20th… token is labelled, and zooming in labels more, until every token in view has its label.
+
+This example has 512 tokens in a chart 400 pixels wide. Zoom into a corner, or press the button, to see the labels fill in. Its colours use a fixed domain of 0 to 0.05, since long rows spread their weight thinly: see [Colour](#colour).
+
+<LiveExample name="attention-heatmap-long" />
+
+Query tokens are drawn to the left of the plot, in the chart's padding. For longer tokens, widen it with the chart's `padding` option, as this example does with `padding={{ left: 80 }}`.
+
+To move the view yourself, request domains in these positions. The first 16 query and key tokens, with row 0 at the top, are:
+
+```tsx
+chart.viewport.request({ x: [-0.5, 15.5], y: [-15.5, 0.5] });
+```
+
+## Colour
+
+Each cell's weight is mapped onto a colormap. Changing any of these options uploads no data: a 256-texel colour texture or a uniform changes, and the matrix stays on the GPU as it is.
+
+| Option | What it sets | Default |
+|---|---|---|
+| `colormap` | The colormap: any [d3-scale-chromatic](https://d3js.org/d3-scale-chromatic) interpolator's name, with or without its `interpolate` prefix, such as `'magma'`, `'blues'` or `'interpolateTurbo'` | The theme's colormap, `--chartgl-colormap` (viridis by default) |
+| `colorDomain` | The weights mapped onto the colormap's two ends: `'auto'`, or a fixed `[min, max]` | `'auto'`: the matrix's smallest to largest finite weight |
+| `rowOrigin` | Where row 0 is drawn: `'top'` or `'bottom'` | `'top'` |
+
+- **`'auto'` stretches each matrix over the whole colormap.** It's recomputed when the matrix is replaced. To compare heads by colour, use a fixed domain such as `[0, 1]` instead, as the next example does by default.
+- **With a fixed domain, weights outside it take the nearer end's colour.** With `[0, 0.5]`, a weight of 0.9 is drawn in the high-end colour.
+- **When every weight is the same, every cell takes the colormap's middle colour.**
+- **Cells whose weight is `NaN`, `Infinity` or `-Infinity` aren't drawn.** These are typically masked positions in raw logits. The chart's background shows through, and hovering them shows nothing. `'auto'` leaves them out of the domain.
+- An unknown colormap name falls back to the theme's colormap. Development builds then report `INVALID_DATA` through `onError`.
+
+The heatmap draws no colour bar. If your page needs one, draw it beside the chart, for example from the same d3-scale-chromatic interpolator.
+
+## Switching heads and layers
+
+The chart has no head or layer controls of its own: your app chooses what to show and passes the matrix. Pick a layer and a head below. Each choice creates a new matrix store and passes it in `series`. The chart stays mounted and keeps its WebGL context, and only that series' texture is uploaded again, on the next frame. Changing the colormap or the colour scale uploads nothing.
+
+<LiveExample name="attention-heatmap-heads" />
+
+There are three ways to replace a matrix. Each one uploads only that series' texture:
+
+- **Pass a new store in the `series` prop**, as above. The chart replaces the series' data because its `data` changed.
+- **Call `handle.series(id).replace(store)`** with a new matrix store, outside React.
+- **Call the store's own `replace(input)`** with the new values and labels, then `handle.update()`.
+
+A matrix of the same shape is written into the existing texture. A matrix of another shape, such as a longer sequence, replaces the texture, and the axes' labels follow at once. With `auto` axes the view refits to the new matrix. If the end user zoomed or panned, the view stays where it is, and `handle.viewport.reset()` shows the whole matrix again.
+
+## Hover and legend
+
+The heatmap implements the two contracts that the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`** finds the cell under the pointer by index arithmetic, without searching. For each visible series with a finite weight at that cell, it returns a hit with:
+  - `values`: `{ row, column, value }`, the query index, the key index and the weight;
+  - `index`: the cell's position in `values`, `row × columns + column`;
+  - `label`: `"query token → key token"`, or the row and column numbers when the matrix has no labels;
+  - `color`: the cell's colour, so the tooltip's swatch matches it;
+  - `position` at the cell's centre and `distance` 0.
+- **`legendItems`** returns one item per series, named after it, with the colormap's high-end colour as its swatch. Its `toggle` hides or shows the series without uploading anything.
+
+With `chartTooltip`, the header shows the key token under the pointer, and the row shows the label and the weight. The examples on this page set `chartTooltip({ xLabel: 'Key', valueFormat: (value) => value.toFixed(3) })`. For your own tooltip content, read the tokens from your own arrays with `hit.values.row` and `hit.values.column`.
+
+## Size limits
+
+A matrix is held on the GPU as one texture, 4 bytes per cell: 64 MiB for 4096 × 4096. Its number of rows and of columns must each fit the GPU's maximum texture size, commonly 8192 to 16384.
+
+A matrix with more rows or columns than that isn't drawn. The chart reports a `ChartGLError` with code `DATA_TOO_LARGE` through `onError`, naming the series, before anything is allocated. The series then draws nothing, and its tokens leave the axes, until a matrix that fits replaces it. The chart, its other series and its other plugins keep working. A matrix the GPU runs out of memory for is handled the same way. Larger matrices would need to be split across several textures, which the heatmap doesn't do.
+
+When more cells than pixels are in view, each pixel shows the one cell at its centre, as nearest-neighbour image scaling does. A narrow spike that falls between pixel centres may not show until you zoom in.
+
+## Runtime API
+
+`attentionHeatmap` has no API of its own on the handle: `handle.plugin('attentionHeatmap')` returns `undefined`. Change it at runtime by passing new options, and change its matrices through their series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).replace(store)` | Replaces a series' matrix. Only its texture is uploaded again. |
+| `store.replace(input)`, then `handle.update()` | Replaces a store's contents in place. Only its texture is uploaded again. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a series. No data is uploaded. |
+| `handle.series(id).setStyle({ name })` | Renames a series in the legend. No data is uploaded. |
+| `handle.viewport.request({ x, y })` | Moves the view, in cell positions: column `c` at `x = c`, row `r` at `y = -r`. |
+| `handle.viewport.reset()` | Shows the whole matrix again. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the chart uploads every matrix again from its store and redraws the same heatmap. You don't need to supply the data again. When the plugin or a series is removed, or the chart unmounts, the matrix textures and everything else the heatmap created are released.
+
+<Callout type="info">
+  The attention heatmap needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one. It draws on Cartesian charts only.
+</Callout>
+
+## Custom chart types
+
+The heatmap draws with an exported building block, [`createGlHeatmapRenderer`](/api/functions/createGlHeatmapRenderer/). It uploads a matrix store as one float texture, colours each cell through a colormap texture in the shader, checks the matrix's size before allocating, and uploads it again after a context restore. A custom chart type can draw any matrix with it, such as a confusion matrix or a correlation matrix, without writing WebGL: it places cell (r, c) as described in [Axes and orientation](#axes-and-orientation), and finds the cell under the pointer by rounding the pointer's position.

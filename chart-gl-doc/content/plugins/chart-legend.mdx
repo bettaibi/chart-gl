@@ -1,0 +1,117 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartLegend
+
+`chartLegend()` lists what a chart shows, in a corner of the chart. Each item has a colour swatch and a name. Clicking an item shows or hides what it stands for. It works on Cartesian and polar charts. It doesn't depend on any chart type: it lists the items that chart types return from `legendItems`. A line chart returns one item per series, and chart types that colour by category or slice return one per category or slice.
+Every option is listed in the generated [`ChartLegendOptions` reference](/api/interfaces/ChartLegendOptions/), and the factory in [`chartLegend`](/api/functions/chartLegend/).
+
+## A multi-series line chart
+
+Add `chartLegend()` to `plugins`, next to a chart type. Click an item to hide its series, and click it again to bring it back. You can also Tab to an item and press Space or Enter. Use the controls below the chart to move the legend, make it collapsible, or add and remove a series.
+
+<LiveExample name="chart-legend-basic" />
+
+```tsx
+<ChartGL
+  plugins={[lineChart(), chartTicks(), chartLegend({ position: 'top-left' })]}
+  series={series}
+/>
+```
+
+Items come in chart-type plugin order, then in each plugin's own order. On a line chart, that's series order. A hidden item stays in the list with a faded swatch and a struck-through name, so you can turn it back on.
+
+## Showing and hiding
+
+Activating an item calls that item's toggle. On a line chart, this changes the series' visibility, the same change the handle's `series(id).setStyle({ visible })` makes. The line disappears on the next frame. No data is uploaded again, and the React component that renders `ChartGL` doesn't re-render.
+
+Hiding a series through the handle shows in the legend on the next frame too. A series hidden from the legend stays hidden when the component re-renders, until the `series` prop itself changes its `visible`. Removing `chartLegend()` from `plugins` leaves every series as it is.
+
+If a chart type's toggle throws, the chart reports a `ChartGLError` with code `PLUGIN_FAILED` through `onError`, naming that chart type's plugin. The item keeps its state, and the legend keeps working.
+
+## Slices of a pie chart
+
+On a [pie chart](/charts/pie-chart/), each item is a slice, not a series. Hiding a slice is the pie's own state: your records don't change, and the other slices fill the circle, with their percentages recomputed over what's visible.
+
+<LiveExample name="pie-chart-minimal" />
+
+## Options
+
+| Option | Default | What it does |
+|---|---|---|
+| `position` | `'top-right'` | The corner the legend sits in: `'top-right'`, `'top-left'`, `'bottom-right'` or `'bottom-left'`. It sits 20 pixels from both edges. |
+| `collapsible` | `false` | Puts the items behind a **Legend** button that opens and closes the list, as time-chart's dropdown did. |
+| `defaultCollapsed` | `true` | Whether a collapsible legend starts closed. It applies when the legend becomes collapsible. After that, the user opens and closes it. |
+| `name` | `'chartLegend'` | The plugin's name, unique among the chart's plugins. |
+
+The default legend is always visible, so every series' colour can be read without opening anything. Every option can change on any render: the legend applies it without being reinstalled.
+
+## Updates
+
+The legend follows the chart. Series added, removed, renamed or recoloured, and categories a chart type adds or removes, show on the next frame. Only the items that changed are touched. Frames where nothing changed, such as hovering or streaming points, cost the legend nothing. With no items, nothing is shown.
+
+## Many items and long names
+
+The legend grows with its items until it reaches the chart's size, less 20 pixels each side. Past that, the list scrolls inside the legend, so it never overflows the chart. Names longer than about 15 em are cut with an ellipsis. The full name is still the item's accessible name, and it shows as a tooltip when you hover the item.
+
+## Text, never HTML
+
+The legend renders series names and item labels as **text, never as HTML**. A series named `<img src=x onerror=alert(1)>` shows those characters, and no image is created. Swatch colours are set through CSSOM properties, never through a `style` string.
+
+## Theme and styling
+
+| Element | Theme property |
+|---|---|
+| Panel background, border, text | `--chartgl-legend-background`, `--chartgl-legend-border-color`, `--chartgl-legend-text-color`, which default to the `--chartgl-overlay-*` colours |
+| Font | `--chartgl-font-family`, `--chartgl-font-size` |
+| Keyboard focus ring | `--chartgl-focus-ring-color` |
+
+After changing these custom properties, call the chart handle's `refreshTheme()`.
+
+To style the legend beyond the theme, target its shadow parts from your page's CSS. Your rules take precedence over the chart's own styles.
+
+| Part | Element |
+|---|---|
+| `legend` | The panel |
+| `legend-toggle` | The **Legend** button of a collapsible legend |
+| `legend-list` | The list of items, which scrolls |
+| `legend-item` | Each item's button |
+| `legend-swatch`, `legend-label` | An item's swatch and name |
+
+This chart sets the theme's legend colours and focus-ring colour, and rounds and spaces the panel and items through `::part()`. Tab to an item to see the focus ring.
+
+<LiveExample name="chart-legend-theming" />
+
+The example uses Tailwind classes. In plain CSS, the same styles are:
+
+```css
+.my-chart {
+  --chartgl-legend-background: #0f172a;
+  --chartgl-legend-border-color: #334155;
+  --chartgl-legend-text-color: #f1f5f9;
+  --chartgl-focus-ring-color: #f59e0b;
+}
+.my-chart::part(legend) {
+  border-radius: 0.5rem;
+  padding: 0.375rem;
+}
+.my-chart::part(legend-item) {
+  border-radius: 0.375rem;
+}
+.my-chart::part(legend-label) {
+  font-weight: 600;
+}
+```
+
+## Accessibility
+
+The legend is the library's first keyboard-operable control:
+
+- **Keyboard.** Every item is a native button in the page's tab order. Press Tab to reach the items, then Space or Enter to toggle one. Focus stays on the item after it's toggled. Keyboard focus is shown with a ring in the theme's `--chartgl-focus-ring-color`. In a collapsible legend, the **Legend** button comes first in the tab order and opens or closes the list with Space or Enter.
+- **Screen readers.** The legend is a group named "Legend". Each item is announced as a toggle button named by its label, with its state: *pressed* means the item is shown, and *not pressed* means it's hidden. The new state is announced after toggling. A collapsible legend's button announces whether the list is expanded.
+- **Updates.** If the focused item's series is removed, focus moves to the next item, or to the legend itself when it was the last. When the legend is removed, focus is never left on a removed element.
+
+<Callout type="info">
+  The legend is the only part of a chart that can be reached from the keyboard. The tooltip is pointer-only, and data points can't be navigated from the keyboard. Give each chart an `accessibleName` and, where it helps, an `accessibleDescription` of what it shows.
+</Callout>

@@ -1,0 +1,94 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Getting started
+
+This page takes you from installing chart-gl to an interactive line chart with axes, a grid, zoom, pan and a tooltip. It takes a few minutes.
+
+## Install
+
+chart-gl is one npm package. React 18 or 19 is a peer dependency, so your app provides it:
+
+```sh
+npm install chart-gl
+```
+
+With pnpm, run `pnpm add chart-gl`. With Yarn, run `yarn add chart-gl`. The package's other dependencies are D3 modules, and they're installed with it.
+
+chart-gl draws on the GPU through WebGL2, which current versions of Chrome, Edge and Firefox support, as does Safari 15 and later. [Errors, WebGL and context loss](/concepts/errors-and-webgl/) covers what happens without it.
+
+## Your first chart
+
+A chart is one `ChartGL` component. What it draws and what it does comes from the plugins you list in its `plugins` array:
+
+```tsx
+<ChartGL
+  style={{ height: 320 }}
+  accessibleName="A random walk of 100,000 points and its trend"
+  plugins={[chartGrid(), lineChart(), chartTicks(), chartZoom(), chartPan(), chartTooltip()]}
+  series={SERIES}
+/>
+```
+
+- [`lineChart()`](/api/functions/lineChart/) is the chart type. It draws every series as a line on the GPU.
+- [`chartTicks()`](/api/functions/chartTicks/) and [`chartGrid()`](/api/functions/chartGrid/) draw the axes and the grid.
+- [`chartZoom()`](/api/functions/chartZoom/) and [`chartPan()`](/api/functions/chartPan/) let the user zoom and drag the view.
+- [`chartTooltip()`](/api/functions/chartTooltip/) shows the values under the pointer.
+
+Nothing is installed that you don't list. A chart with `plugins={[lineChart()]}` draws lines and nothing else.
+
+Each series has an `id`, an optional `name` and `color`, and its `data`. Pass data as typed arrays: a `Float64Array` of x values and a `Float32Array` of y values, of the same length, with x ascending. The chart keeps the arrays you pass rather than copying them, so don't change them afterwards. [Series and data](/concepts/series-and-data/) explains why, and what else `data` accepts.
+
+Define the series outside the component, or memoise them. The `series` prop is compared with its previous value on every render, and data arrays are compared by identity, so a module constant is uploaded once.
+
+## Give the chart a size
+
+The chart fills the element `ChartGL` renders, its host, and follows that element's size. The host is `width: 100%; height: 100%` by default, so a chart in a container without a height is 0 pixels high, and draws nothing. Development builds warn about it in the console. Size the chart in one of these ways:
+
+- **`style`**: `style={{ height: 320 }}`. It's merged over the default, so the width stays 100%.
+- **`className`**: `className="chart"`, with a height in your CSS. A `className` replaces the default size completely, so the class must give the host a height.
+- **A sized container**: with neither prop, put `ChartGL` in an element that has a height.
+
+The chart resizes itself when its host changes size.
+
+## Interact with it
+
+Hover the plot to see the tooltip. Drag to pan. To zoom, hold Ctrl (⌘ on macOS) and scroll, or pinch on a trackpad.
+
+On a touch screen, drag with one finger to pan, and pinch with two fingers to zoom.
+
+A plain scroll wheel scrolls the page as usual, so a page full of charts stays scrollable. The [chartZoom](/plugins/chart-zoom/) and [chartPan](/plugins/chart-pan/) pages list every gesture.
+
+## The complete example
+
+This is the whole file. It's the code that runs below, and you can copy it into a React app as it is:
+
+<LiveExample name="getting-started-first-chart" />
+
+## Next.js
+
+`ChartGL` can be imported anywhere, server components included: importing it touches no browser API. It renders only in the browser. Server rendering outputs its empty host element, and the chart is drawn after hydration.
+
+Configure the chart in a client component. Plugin definitions hold functions, which can't be passed from a server component to a client component. So put `'use client'` at the top of the file that builds the `plugins` array, as the example above does, and render that component from your page:
+
+```tsx filename="app/dashboard/page.tsx"
+import { LossChart } from './loss-chart'; // a 'use client' file like the example above
+
+export default function DashboardPage() {
+  return <LossChart />;
+}
+```
+
+Generate or fetch the data in the client component too, or pass it as plain props that React can serialise.
+
+<Callout type="info">
+  A static export, like this documentation site, works the same way: pages are rendered at build time, and the charts are drawn in the browser.
+</Callout>
+
+## Where to go next
+
+- [Concepts](/concepts/) explains the ideas behind the API: plugins, the viewport, series and stores, coordinate systems, the React contract, theming and errors.
+- [Streaming data](/guides/streaming-data/) shows how to append live data without re-rendering React.
+- [Charts](/charts/) and [Plugins](/plugins/) have a page for each chart type and plugin.
+- The [API reference](/api/) lists every option, generated from the package's types.

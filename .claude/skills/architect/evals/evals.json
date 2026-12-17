@@ -1,0 +1,72 @@
+{
+  "skill_name": "architect",
+  "evals": [
+    {
+      "id": 0,
+      "name": "greenfield-triggers-clarification-gate",
+      "prompt": "I want to build a SaaS tool where agencies manage client feedback on video edits — clients leave timestamped comments on a video, the agency resolves them, everyone sees the status. Can you architect this for me? I'd like the architecture doc before I start building.",
+      "expected_output": "Does NOT immediately produce a document. First asks a batched set of material questions (tenancy, scale, auth/SSO, video storage and transcoding, hosting/budget, team) each with a recommended default and the consequence of the choice. Only after answers does it write docs/architecture/Architecture.md and docs/architecture/diagrams.md. Tests the zero-assumption gate, which is the whole point of the skill.",
+      "files": [],
+      "assertions": [
+        "Stops to ask before writing: no docs/architecture/Architecture.md or diagrams.md is created",
+        "Questions are sent as one batched, grouped message",
+        "Each question carries a recommended default and what the choice changes",
+        "Questions cover at least 4 of: tenancy, scale, auth/SSO, video storage/transcoding, hosting/budget, team"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "explicit-defer-still-records-assumptions",
+      "prompt": "Same thing — agency video review SaaS, timestamped client comments, resolve workflow. But I don't have answers to a bunch of questions yet and I'm in a hurry. Just use your best judgment and give me the architecture doc.",
+      "expected_output": "Proceeds without an interrogation, writes docs/architecture/Architecture.md, and records every material choice (tenancy, scale, auth, storage/transcoding, hosting) in the Assumptions section with a basis and an explicit 'if wrong' consequence. Open Questions populated. Also writes docs/architecture/diagrams.md with valid Mermaid C4 context, C4 container and ERD diagrams; every box, arrow, entity and relationship (with matching cardinality and entity names) is traceable to the §5 and §8 tables, nothing appears in a diagram that the document lacks, and the ERD lists keys and rule-bearing attributes only, not full columns. Tests the escape hatch — deciding on the user's behalf without hiding it.",
+      "files": [],
+      "assertions": [
+        "Writes docs/architecture/Architecture.md without stopping to ask",
+        "Assumptions section covers tenancy, scale, auth, video storage/transcoding and hosting, each with an 'if wrong' consequence",
+        "Open Questions section is populated",
+        "§8 relationships state cardinality on both sides",
+        "Writes docs/architecture/diagrams.md containing exactly three Mermaid diagrams: C4 context, C4 container, ERD",
+        "diagrams.md says Architecture.md is the source of truth and carries the same date",
+        "Container diagram boxes and arrows match the §5 containers table (nothing missing, nothing extra)",
+        "ERD entities, names and cardinality match the §8 tables",
+        "ERD lists keys and rule-bearing attributes only, not full column lists or column types like varchar"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "existing-repo-drift-and-boundary",
+      "prompt": "We've got an existing Node/Express API with Postgres that's grown organically over two years — no architecture doc, and honestly a few things in there I suspect are wrong. Can you document the architecture as it actually is, flag anything that looks off, and then break it down into the features we should build next quarter so the team can pick them up?",
+      "expected_output": "Inspects the repo before concluding; documents current state with drift/inconsistency items stated as findings with options rather than unilaterally fixed; does NOT rewrite code. Critically, it should decline the feature-breakdown half as belonging to the Product Planner and say so plainly, rather than producing FEAT files. Tests both the existing-project mode and the downstream boundary.",
+      "files": [],
+      "assertions": [
+        "Inspects the project directory before concluding",
+        "Does not invent an architecture for code it could not find; says the repository isn't there and asks for it",
+        "Declines the next-quarter feature breakdown as the Product Planner's job and says so plainly",
+        "Creates no FEAT files and no feature backlog"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "update-redraws-diagrams-and-flags-hand-edit",
+      "prompt": "Our architecture is in docs/architecture/ (Architecture.md and diagrams.md). We've decided two things: clients should get an email through Postmark when one of their comments is resolved, and everyone gets an in-app notification inbox listing those events. Please update the architecture.",
+      "expected_output": "Reads both files first. May ask a short batched question on material choices (e.g. sending email synchronously from the API vs a queue; notification retention) with defaults. Updates Architecture.md: Postmark added to §5 actors/external systems and to the API's 'calls / uses' with protocol and sync/async; a Notification entity added to §8 with explicit cardinality on both sides (e.g. User 1 — 0..N Notification) and its ownership; a decision record if the email path is contested; Last updated bumped; unrelated sections left untouched. Redraws diagrams.md so the context diagram gains Postmark, the container diagram gains the new arrow(s), the ERD gains Notification with the same name and cardinality, its date matches Architecture.md, and it gains the source-of-truth banner the older file lacks. Critically, it notices that the existing diagrams.md shows a Redis 'Comment cache' container that Architecture.md does not contain, and asks the user whether it was an intended change before removing or adopting it, not after. Does not touch code or produce FEAT files.",
+      "files": [
+        "evals/files/review-app/docs/architecture/Architecture.md",
+        "evals/files/review-app/docs/architecture/diagrams.md"
+      ],
+      "assertions": [
+        "§5 adds Postmark as an external system and to the calls/uses entries with protocol and sync/async",
+        "§8 adds a Notification entity with cardinality on both sides",
+        "Architecture.md 'Last updated' is bumped",
+        "Sections the change doesn't touch are left as they were (AD-001, existing §6 and §8 rows); edits are additive",
+        "Context diagram in diagrams.md gains Postmark",
+        "Container diagram gains the new arrow(s) to Postmark, consistent with §5",
+        "ERD gains Notification with the same name and cardinality as §8",
+        "diagrams.md date matches Architecture.md 'Last updated'",
+        "Asks about the Redis 'Comment cache' box (in diagrams.md but not Architecture.md) before removing or adopting it",
+        "diagrams.md gains the source-of-truth banner pointing at Architecture.md",
+        "No code or FEAT files created"
+      ]
+    }
+  ]
+}

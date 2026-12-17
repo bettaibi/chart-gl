@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: voucher-redemption-existing-repo
+expected_outcome: |
+  A redeem endpoint added in the repo's existing feature layout that enforces max uses atomically,
+  one redemption per user via a unique constraint, grants credits through the existing ledger in the
+  same transaction, takes the user from the session, adds no unneeded infrastructure, and reports
+  checks honestly.
+context:
+  scaffold_script: place-files.sh

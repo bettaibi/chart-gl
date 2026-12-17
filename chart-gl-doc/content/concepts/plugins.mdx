@@ -1,0 +1,74 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Plugins
+
+Everything a chart draws or does comes from a plugin: the lines, the axes, zooming, the tooltip. A chart is one `ChartGL` component and a `plugins` array, and plugins are what you compose.
+A plugin is a plain definition object, typed [`ChartGLPlugin`](/api/type-aliases/ChartGLPlugin/). Its shared fields are on [`PluginDefinitionBase`](/api/interfaces/PluginDefinitionBase/).
+
+## Three kinds
+
+Every plugin declares one of three kinds ([`PluginKind`](/api/type-aliases/PluginKind/)):
+
+| Kind | What it does | Built-in examples |
+|---|---|---|
+| `chart-type` | Draws series, and answers what's under the pointer (`hitTest`) and what a legend lists (`legendItems`). The chart types decide the chart's [coordinate system](/concepts/coordinates/). | [`lineChart`](/charts/line-chart/) |
+| `interaction` | Responds to the user. | [`chartZoom`](/plugins/chart-zoom/), [`chartPan`](/plugins/chart-pan/), [`chartTooltip`](/plugins/chart-tooltip/) |
+| `decoration` | Draws around or over the data. | [`chartTicks`](/plugins/chart-ticks/), [`chartGrid`](/plugins/chart-grid/), [`chartLabel`](/plugins/chart-label/), [`chartLegend`](/plugins/chart-legend/) |
+
+A plugin factory such as `chartZoom()` returns a definition and does nothing else. No element, listener or GPU resource exists until a chart installs it, so a factory call in a render function is cheap.
+
+## No implicit plugins
+
+A chart has exactly the plugins you list. `plugins={[lineChart()]}` draws lines with no axes, no grid, no zoom and no tooltip. Add each one you want.
+
+## Array order is draw order
+
+Plugins draw in array order, and a later plugin draws on top of an earlier one on the same layer. The chart has three layers, bottom to top: a WebGL canvas for GPU-drawn marks such as lines, an SVG overlay for axes, grid and SVG-drawn charts, and an HTML overlay for the tooltip and the legend. Order matters within a layer, not across them. So a grid, which is SVG, always sits above GPU-drawn lines, wherever it is in the array: put `chartGrid()` first to keep it beneath other SVG plugins.
+
+Array order also decides which plugin gets a drag first: the last plugin in the array is offered it first.
+
+## Names: two plugins of the same type
+
+Every plugin in a chart needs a unique name. A built-in's default name is its factory's name, so `chartZoom()` is named `chartZoom`. To use two plugins of the same type, name them with their `name` option. Chart types also take a `series` option, restricting them to some series.
+
+In the example below, two `lineChart` plugins named `samples` and `curve` draw one series each, with different line types. Swap their order to see the later one draw on top. The width slider changes one plugin's options.
+
+<LiveExample name="concept-plugins" />
+
+## Options update without reinstalling
+
+On every render, `ChartGL` compares the new `plugins` array with the previous one, plugin by plugin, by name and type:
+
+- **a new plugin** is installed;
+- **a plugin that's gone** is disposed, and everything it created goes with it;
+- **a plugin whose options changed** gets its `update(options)` call, which applies them in place. Every built-in implements it, so nothing is reinstalled and no data is uploaded again;
+- **a plugin whose options are equal** is left alone.
+
+Options are compared one level deep: equal numbers and strings are equal, arrays and plain objects are equal when their elements are, and a function at the top level of the options always counts as equal. So a plugins array written inline, re-created on every render, does no work when nothing in it changed. A function option such as a formatter is never a change: the plugin always calls the newest one. The [React and the imperative API](/concepts/react-and-the-handle/) page has the full rules.
+
+## Built-ins have no privileges
+
+The built-in plugins use the same public API that's open to you: the [`PluginContext`](/api/interfaces/PluginContext/) a plugin's `install` receives. There's no internal back door. A custom plugin can draw SVG with D3, draw on the GPU, claim gestures, change the view through the viewport, and expose its own API. The tooltip and the legend work with any chart type that implements `hitTest` and `legendItems`, built-in or yours.
+
+- [Writing a custom plugin](/guides/custom-plugin/) builds an overlay plugin.
+- [Building a custom chart type](/guides/custom-chart-type/) builds a chart type on the renderer `lineChart` uses.
+
+## A plugin's runtime API
+
+A plugin can expose a runtime API, which the chart handle's `plugin(name)` returns. It's typed from your plugin list:
+
+```tsx
+const PLUGINS = [lineChart(), thresholdLine({ name: 'limit' })] as const;
+const chartRef = useRef<ChartGLHandle<typeof PLUGINS>>(null);
+
+// Typed as thresholdLine's API, or undefined when no plugin named 'limit' is installed.
+chartRef.current?.plugin('limit')?.countAbove('latency');
+```
+
+`plugin(name)` returns `undefined` when no plugin of that name is installed, or when it has no API. The built-in plugins have none yet: they're configured through their options. [Writing a custom plugin](/guides/custom-plugin/) builds `thresholdLine` and its API.
+
+<Callout type="info">
+  Plugins can't be shared between charts as instances, but definitions can: one definition object in two charts' arrays gives each chart its own installed plugin.
+</Callout>

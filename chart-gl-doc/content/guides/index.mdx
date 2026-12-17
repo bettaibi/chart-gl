@@ -1,0 +1,13 @@
+# Guides
+
+Step-by-step walkthroughs for the things you'll build most often. Each has a live example whose full source is on the page.
+
+- [Streaming data](/guides/streaming-data/): append live data through the handle, a batch per frame, with a sliding window and follow mode, without re-rendering React.
+- [Writing a custom plugin](/guides/custom-plugin/): a decoration with options, a redraw on change, cleanup and a typed runtime API.
+- [Writing an interaction plugin](/guides/interaction-plugin/): a drag-based plugin that claims its gesture next to `chartPan` and `chartSelectZoom`, handles touch, snaps to points through `hitTest` and zooms through the viewport.
+- [Building a custom chart type](/guides/custom-chart-type/): a chart type on the GPU line renderer, with the `hitTest` and `legendItems` contracts the tooltip and legend use.
+- [Using D3 inside plugins](/guides/d3-in-plugins/): a second axis with d3-axis, a curve and a marker with d3-shape, and text that stays text.
+- [Building controls in the host app](/guides/host-app-controls/): a reset zoom button, a series picker and a fullscreen toggle on top of the handle.
+- [Performance](/guides/performance/): typed arrays, keeping data out of React, cheap visual changes and WebGL contexts on dashboards.
+
+New to chart-gl? Start with [Getting started](/getting-started/), then the [Concepts](/concepts/).

@@ -1,0 +1,100 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# React and the imperative API
+
+chart-gl splits the work in two: **configuration goes through props, streaming goes through the handle.**
+
+`ChartGL` creates its chart once, when it mounts, and disposes it when it unmounts. From then on, a prop change becomes the smallest call on the chart's own API, and a re-render with unchanged props does no chart work at all. High-frequency work, such as streaming data or reading the view on every frame, goes through the chart's imperative handle and never through React.
+The props are listed in [`ChartGLProps`](/api/interfaces/ChartGLProps/), and the handle in [`ChartGLHandle`](/api/interfaces/ChartGLHandle/).
+
+## The four prop groups
+
+| Group | Props | What a change does |
+|---|---|---|
+| Plugins | `plugins` | Compared plugin by plugin, by name and type. A new plugin is installed, a removed one disposed, one with changed options gets `update(options)`. Unchanged ones are left alone. |
+| Series | `series` | Compared by `id`. A new series is added, a removed one removed. A changed `name`, `color` or `visible` is a style change, with no data work. A different data object, store or array replaces that series' data, which is uploaded again on its own. |
+| Options | `padding`, `background`, `pixelRatio`, `viewport`, `debugWebGL` | Compared by value. A changed one is applied, then the chart redraws once. `viewport` is an initial value: see [Viewport](/concepts/viewport/). |
+| Callbacks | `onReady`, `onError`, `onViewportChange`, `onHover`, `onSelect` | Kept in refs. Changing them never touches the chart: the newest one is always called. |
+
+`accessibleName`, `accessibleDescription`, `fallback`, `className` and `style` describe the host element, and never touch the chart either.
+
+## The chart is never recreated by props
+
+No prop change remounts the chart or recreates its WebGL context. The only way to get a new chart is to unmount `ChartGL`, or to give it a new React `key`.
+
+In the example, **Re-render the parent** renders the component again with inline, re-created props: the render count goes up, but no chart is created and no frame is drawn. **Change lineWidth** changes one plugin option: the plugin's `update` runs and one frame is drawn. **Append 100 points** goes through the handle: a frame is drawn, and the component doesn't render.
+
+<LiveExample name="concept-react-handle" />
+
+## Why inline plugin arrays are safe
+
+`plugins={[chartGrid(), lineChart({ lineWidth }), chartTicks()]}` makes a new array and new plugin objects on every render. That's fine: each plugin is compared with the previous one by its name, type and options, never by object identity. Options are compared one level deep:
+
+- equal numbers, strings and booleans are equal;
+- arrays and plain objects are equal when their elements are, by `Object.is`;
+- a function at the top level of the options always counts as equal, and the plugin calls the newest one, so an inline formatter or callback is never a change.
+
+Anything nested deeper is compared by identity. An inline object two levels deep, such as `lineChart({ seriesOptions: { loss: { lineWidth: 2 } } })`, therefore counts as changed on every render, and calls the plugin's `update`. `update` is cheap and checks what really changed, but with many series, hoist such an object to a module constant or a `useMemo`.
+
+The same goes for series: data is compared by identity, never by content, so `data: { x, y }` written inline around unchanged arrays does nothing.
+
+## The handle
+
+The handle is what `ChartGL`'s `ref` receives, and what `onReady` is called with:
+
+| Member | What it does |
+|---|---|
+| `update()` | Requests a redraw on the next frame. Any number of calls before that frame cost one frame. |
+| `series(id)` | Appends, prepends, trims and replaces a series' data, and changes its style. See [Series and data](/concepts/series-and-data/). |
+| `viewport` | Reads and changes the view. See [Viewport](/concepts/viewport/). |
+| `plugin(name)` | A plugin's runtime API. See [Plugins](/concepts/plugins/#a-plugins-runtime-api). |
+| `on(type, listener)`, `off(type, listener)` | Subscribes to the chart's typed events. |
+| `resize()` | Measures the host again. The chart's `ResizeObserver` normally does this by itself. |
+| `refreshTheme()` | Reads the `--chartgl-*` custom properties again. See [Theming](/concepts/theming/). |
+
+The `ref` is `null` before the chart is created, during server rendering, after unmount, and when the chart has fallen back for lack of WebGL2.
+
+## onReady
+
+`onReady(handle)` is called once the chart exists and its initial plugins and series are installed, after the `ref` is set. It's the place to subscribe to events, or to start a stream. It's called once per chart created, which is twice under `StrictMode` in development, as described below.
+
+## Typed events with on and off
+
+`handle.on(type, listener)` subscribes to one of the chart's events, and the payload is typed from the event name ([`ChartEventMap`](/api/interfaces/ChartEventMap/)):
+
+| Event | Payload |
+|---|---|
+| `frame` | Each frame's timestamp and main-thread duration |
+| `datachange` | Which series' data changed, and how: added, removed, replaced, appended, prepended or trimmed |
+| `viewportchange` | The new viewport state, at most once per frame |
+| `hover` | What's under the pointer, at most once per frame, and `pointer: null` when it leaves |
+| `error` | A `ChartGLError` |
+| `contextlost`, `contextrestored` | The WebGL context was lost, or restored |
+
+A listener stays subscribed until `off(type, listener)` removes it, its `signal` option aborts, or the chart is disposed. Three of them also have props: `onError`, `onViewportChange` and `onHover` receive the `error`, `viewportchange` and `hover` events.
+
+Events are part of this page rather than a page of their own: they're the handle's other half.
+
+## StrictMode
+
+In development, React's `StrictMode` mounts each component, unmounts it and mounts it again. `ChartGL` follows that: the first chart is disposed, with its WebGL context released, before the second is created, so only one context is ever live. `onReady` is therefore called twice, with two different handles. Subscribe in `onReady` and the first chart's listeners go away with it. Production builds mount once.
+
+## Never stream through React state
+
+Putting data in React state and passing it down as `series` re-renders your component and replaces the series' data on every update: a full upload each time, instead of the new points only. Keep the data out of React:
+
+```tsx
+const chartRef = useRef<ChartGLHandle>(null);
+
+// In a WebSocket handler, a timer or a requestAnimationFrame loop: no setState.
+chartRef.current?.series('loss').append({ x: newSteps, y: newLoss });
+chartRef.current?.update();
+```
+
+The same goes for anything the chart reports at frame rate: `onViewportChange`, `onHover` and the `frame` event. Write what you show into the DOM through a ref, or keep the last value in a ref and render it at a lower rate. [Streaming data](/guides/streaming-data/) builds a full example.
+
+<Callout type="info">
+  React state is fine for things that change at human speed: a theme toggle, a checkbox that changes a plugin option, an error to display.
+</Callout>

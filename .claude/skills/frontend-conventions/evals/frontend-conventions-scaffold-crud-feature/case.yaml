@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: frontend-conventions-scaffold-crud-feature
+expected_outcome: |
+  A src/features/invoices/ module with api/invoice-api.ts (fetch-based), api/use-invoices.ts (query key factory + query/mutation hooks), types/invoice-types.ts, components in kebab-case folders, index.ts public API, plus src/lib/api-client.ts and src/lib/query-client.ts. Components as function declarations with interface props and arrow handlers. dandy-ui + Tailwind for UI. The API client authenticates with cookies (credentials: include) and never reads a token from localStorage.

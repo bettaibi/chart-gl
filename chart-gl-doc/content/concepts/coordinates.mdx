@@ -1,0 +1,49 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Coordinates
+
+A chart is either **Cartesian**, with an x and a y axis, or **polar**, with an angle around a centre and a radius from it ([`CoordinateSystem`](/api/type-aliases/CoordinateSystem/)). Line, bar, area and heatmap charts are Cartesian. Pie and radar charts are polar.
+
+Each system has its own axes and its own d3 scales ([`CartesianScales`](/api/interfaces/CartesianScales/), [`PolarScales`](/api/interfaces/PolarScales/)):
+
+| System | Axes | Scales map to |
+|---|---|---|
+| Cartesian | `x`, `y` | Pixels across and up the plot area |
+| Polar | `angle`, `radius` | Radians around one full turn, and pixels from the plot area's centre |
+
+## The chart types decide
+
+There's no prop for the coordinate system. Each plugin lists the systems it works in, in its `supportedCoordinates`, and the chart takes its system from its chart-type plugins:
+
+- every chart type supports Cartesian, or there's none: **Cartesian**;
+- every chart type supports polar: **polar**. A polar chart takes exactly one chart type;
+- otherwise the first chart type decides, and the others are rejected.
+
+So the same plugins array always gives the same system, and changing the chart type at runtime switches it. On a switch, the scales are recreated, the view starts again from the new system's initial domains, and `viewportchange` fires once with the new state.
+
+The example switches one chart between `lineChart`, which is Cartesian, and `polarDots`, a small polar chart type written in the example itself, which draws the same rainfall records as dots around a circle. For built-in polar charts, see the [pie chart](/charts/pie-chart/) and the [radar chart](/charts/radar-chart/). Both plugin arrays are module constants. The tooltip and the legend support both systems, so they're in both arrays. Hover a dot in polar mode.
+
+<LiveExample name="concept-coordinates" />
+
+## COORDINATE_CONFLICT
+
+Chart types that can't share a system are a mistake: a Cartesian line chart and a polar pie chart in one array, or two chart types on a polar chart. The chart rejects them with a `ChartGLError` with code `COORDINATE_CONFLICT`. A production build keeps the system of the first chart type and drops the ones that don't fit; see below for development builds.
+
+## Why zoom, pan and ticks are rejected on a pie chart
+
+Zoom, pan, ticks, the grid and axis labels work on x and y. A pie chart has no x or y to zoom, pan or label, so these plugins declare `supportedCoordinates: ['cartesian']`. Installing one on a polar chart is rejected with code `UNSUPPORTED_COORDINATES`, rather than drawing nonsense. Polar charts have no zoom or pan in this release.
+
+Plugins that make sense on both, such as [`chartTooltip`](/plugins/chart-tooltip/) and [`chartLegend`](/plugins/chart-legend/), declare both systems.
+
+How each rejection reaches you depends on the build:
+
+- **development builds** throw, before the plugin array is applied, so a React error boundary catches the mistake while you write the code;
+- **production builds** skip the rejected plugin, report the error through `onError`, and draw everything else.
+
+The [Errors page](/concepts/errors-and-webgl/) has a live example that makes both mistakes on purpose.
+
+<Callout type="info">
+  Polar charts draw records stores, which have no raw x or y extent: a polar chart type tells the viewport what it draws with `ctx.viewport.contributeExtent()`, as `polarDots` does.
+</Callout>

@@ -1,0 +1,67 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartEvents
+
+`chartEvents()` marks x positions on a Cartesian chart, such as deployments, epoch boundaries or phase changes. Each one gets a dashed vertical line and its name.
+Every option is listed in the generated [`ChartEventsOptions` reference](/api/interfaces/ChartEventsOptions/), an event's fields in [`EventMarker`](/api/interfaces/EventMarker/), the runtime API in [`ChartEventsApi`](/api/interfaces/ChartEventsApi/), and the factory in [`chartEvents`](/api/functions/chartEvents/).
+
+## Marking a training run
+
+The chart below marks a learning-rate drop, a warm restart and a deployment. Drag to pan, or hold Ctrl/⌘ and scroll to zoom: the markers move with the data on the same frame, and a marker whose x leaves the view disappears until you bring it back. The button passes a different `events` list. That calls the plugin's `update`, which replaces the markers without reinstalling anything.
+
+<LiveExample name="chart-events-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `events` | `[]` | The events to mark, each `{ name, x }`, with `x` in data units. |
+| `color` | the theme's text colour | The lines' colour, any CSS colour. |
+| `name` | `'chartEvents'` | The name the plugin is installed under, for `handle.plugin(name)`. Give each instance its own to install several. |
+
+## What's drawn
+
+Each event whose `x` lies within the visible x domain, ends included, gets:
+
+- a line from the chart's top edge to the bottom of the plot area, dashed `2 1`, 1 pixel wide at opacity 0.7;
+- its name, 5 pixels to the right of the line, at the top of the plot area.
+
+Events outside the visible domain aren't drawn, so markers never cover the axes. Names close together overlap: they aren't thinned. On a `time` axis, `x` is in epoch milliseconds, and on an `index` axis it's the category's index.
+
+## Changing the list
+
+There are two ways to replace the events:
+
+- pass a new `events` option, as the example does;
+- call the runtime API's `setEvents`.
+
+Either way, the plugin keeps its own copy, so changing your array afterwards changes nothing until you pass it again. Whichever came last wins. A re-render whose `events` has the same content as before leaves a list set through `setEvents` in place, so an inline array literal is safe.
+
+## Runtime API
+
+`handle.plugin('chartEvents')` returns a [`ChartEventsApi`](/api/interfaces/ChartEventsApi/):
+
+| Method | What it does |
+|---|---|
+| `setEvents(events)` | Replaces the events, redrawing on the next frame. A list that isn't an array of `{ name: string, x: number }` throws `INVALID_DATA` in development and is ignored in production. |
+
+```tsx
+const chartRef = useRef<ChartGLHandle<typeof plugins>>(null)
+
+// Mark a deployment as it happens, without re-rendering the chart.
+chartRef.current?.plugin('chartEvents')?.setEvents([...previous, { name: 'deploy', x: Date.now() }])
+```
+
+## Names are text
+
+Names are rendered as text only, never as HTML, so a name such as `<b>x</b>` shows those characters literally. An event whose `x` isn't a finite number isn't drawn, and development builds report it through `onError` as `INVALID_DATA`. The message gives a count, never the name.
+
+## Theme and interaction
+
+Lines take the theme's `--chartgl-text-color` unless you set `color`. Names take the theme's text colour, `--chartgl-font-family` and `--chartgl-font-size`. After changing these properties, call the chart handle's `refreshTheme()`. A `color` the browser doesn't accept is reported as `INVALID_DATA` in development builds, and the theme's colour is used.
+
+Nothing the plugin draws takes pointer events, so hovering, panning and zooming work the same with it installed. Nothing in it is focusable. Plugins' SVG is drawn in `plugins` order. Several instances with distinct `name`s coexist, and each draws and removes only its own markers.
+
+<Callout type="info">
+  `chartEvents` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

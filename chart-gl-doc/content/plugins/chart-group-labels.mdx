@@ -1,0 +1,73 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartGroupLabels
+
+`chartGroupLabels()` names y-ranges on a Cartesian chart. Each group gets a bracket just right of the plot area, spanning its range, with a bold label beside it: use it to name a group of rows or series.
+Every option is listed in the generated [`ChartGroupLabelsOptions` reference](/api/interfaces/ChartGroupLabelsOptions/), a group's fields in [`GroupLabel`](/api/interfaces/GroupLabel/), the runtime API in [`ChartGroupLabelsApi`](/api/interfaces/ChartGroupLabelsApi/), and the factory in [`chartGroupLabels`](/api/functions/chartGroupLabels/).
+
+## Grouping stacked channels
+
+The chart below stacks six signal channels and groups them by site, each label in its own colour. The button regroups them by kind through the runtime API's `setGroups`, without re-rendering the chart. Hold Ctrl/⌘ and scroll to zoom: the brackets follow on the same frame.
+
+<LiveExample name="chart-group-labels-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `groups` | `[]` | The groups to label, each `{ label, yStart, yEnd, color? }`, with `yStart` and `yEnd` in data units. |
+| `offset` | `10` | How far right of the plot area the brackets sit, in pixels. |
+| `strokeColor` | the theme's axis colour | The brackets' colour, any CSS colour. |
+| `strokeWidth` | `2` | The brackets' line width, in pixels. |
+| `fontSize` | `12` | The labels' font size, in pixels. |
+| `capLength` | `10` | The length of the caps at each end of a bracket, pointing back toward the plot, in pixels. `0` draws none. |
+| `name` | `'chartGroupLabels'` | The name the plugin is installed under, for `handle.plugin(name)`. Give each instance its own to install several. |
+
+Every option can change on any render: the plugin's `update` applies it without reinstalling. Coming from time-chart, `groupLabels` is now `groups`, `horizontalCapLength` is now `capLength`, and `setGroupLabels` is now `setGroups`.
+
+## What's drawn
+
+For each group, the plugin draws:
+
+- a vertical line from `yStart` to `yEnd`, in either order, `offset` pixels right of the plot area;
+- a cap at each end, pointing back toward the plot;
+- the label, bold, 4 pixels right of the line and centred on it vertically.
+
+Brackets follow zoom, pan and resizes on the same frame as the data. When part of a group's range is out of view, its bracket is cut at the plot's top or bottom edge, with no cap on that end, and its label centres on the part that's visible. A group wholly out of view isn't drawn.
+
+## Layout
+
+Brackets and labels sit in the chart's right padding, which they don't resize. With the default padding, they're cut off at the chart's edge. Give the chart room for the longest label, such as `padding={{ right: 90 }}` in the example above.
+
+## Runtime API
+
+`handle.plugin('chartGroupLabels')` returns a [`ChartGroupLabelsApi`](/api/interfaces/ChartGroupLabelsApi/):
+
+| Method | What it does |
+|---|---|
+| `setGroups(groups)` | Replaces the groups, redrawing on the next frame. Other options are kept. A list that isn't an array of groups throws `INVALID_DATA` in development and is ignored in production. |
+
+```tsx
+const chartRef = useRef<ChartGLHandle<typeof plugins>>(null)
+
+chartRef.current?.plugin('chartGroupLabels')?.setGroups([
+  { label: 'Pressure', yStart: 0, yEnd: 20 },
+  { label: 'Flow', yStart: 20, yEnd: 40 },
+])
+```
+
+The plugin keeps its own copy of the list, whether it came from the `groups` option or from `setGroups`. Whichever came last wins. A re-render whose `groups` has the same content as before leaves a list set through `setGroups` in place.
+
+## Labels are text
+
+Labels are rendered as text only, never as HTML. A group whose `yStart` or `yEnd` isn't a finite number isn't drawn, and development builds report it through `onError` as `INVALID_DATA`. The message gives a count, never the label.
+
+## Theme and interaction
+
+Brackets take the theme's `--chartgl-axis-color` unless you set `strokeColor`. A label takes its group's `color`, else the theme's `--chartgl-text-color`, in `--chartgl-font-family`. After changing these properties, call the chart handle's `refreshTheme()`. A colour the browser doesn't accept is reported as `INVALID_DATA` in development builds, and the theme's colour is used.
+
+Nothing the plugin draws takes pointer events, and nothing in it is focusable. Several instances with distinct `name`s coexist, such as `left-groups` and `right-groups` with different offsets. Each draws and removes only its own brackets.
+
+<Callout type="info">
+  `chartGroupLabels` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

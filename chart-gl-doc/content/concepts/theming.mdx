@@ -1,0 +1,92 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Theming
+
+Charts take their colours and fonts from CSS custom properties named `--chartgl-*`. Set them in your page's CSS, on the chart's host element or on any ancestor, such as `:root` for the whole page or a `.dark` class for dark mode. They inherit like any custom property, and reach inside the chart's shadow root.
+Every property, with its field and default, is documented on [`ChartTheme`](/api/interfaces/ChartTheme/).
+
+## The custom properties
+
+| Property | What it colours | Default |
+|---|---|---|
+| `--chartgl-background` | The whole chart, beneath everything it draws | `transparent` |
+| `--chartgl-text-color` | Tick labels, axis titles | The host element's computed `color` |
+| `--chartgl-axis-color` | Axis lines and ticks | The text colour |
+| `--chartgl-grid-color` | Grid lines | `#e5e7eb` |
+| `--chartgl-overlay-background`, `-overlay-border-color`, `-overlay-text-color` | Every panel drawn over the chart | `#ffffff`, `#cccccc`, `#333333` |
+| `--chartgl-tooltip-background`, `-tooltip-border-color`, `-tooltip-text-color` | The tooltip | The overlay colours |
+| `--chartgl-legend-background`, `-legend-border-color`, `-legend-text-color` | The legend | The overlay colours |
+| `--chartgl-focus-ring-color` | Keyboard focus, such as on legend items | `#4285f4` |
+| `--chartgl-font-family` | Text drawn by the chart | The host element's computed `font-family` |
+| `--chartgl-font-size` | Text drawn by the chart, in pixels | `12px` |
+| `--chartgl-palette` | Series without a colour of their own, as a comma-separated list | d3's Tableau 10 |
+| `--chartgl-colormap` | Continuous colour scales, by d3-scale-chromatic name, such as `viridis` or `magma` | `viridis` |
+| `--chartgl-fill-opacity` | The opacity of filled marks, such as the area chart's areas: a number from 0 to 1, or a percentage | `0.4` |
+| `--chartgl-dim-opacity` | How much [point selection](/plugins/chart-select/) dims the points outside the selection: a number from 0 to 1, or a percentage | `0.15` |
+
+Colours accept any syntax the browser does, `oklch()` and space-separated `rgb()` included. A value that isn't a colour falls back to its default, and development builds report it as `INVALID_DATA` through `onError`, naming the property.
+
+```css
+:root {
+  --chartgl-grid-color: #e5e7eb;
+  --chartgl-palette: #2563eb, #db2777, #16a34a;
+}
+.dark {
+  --chartgl-text-color: oklch(0.93 0.01 260);
+  --chartgl-grid-color: rgb(255 255 255 / 15%);
+  --chartgl-overlay-background: #111827;
+  --chartgl-overlay-text-color: #f9fafb;
+}
+```
+
+Because the text colour defaults to the host's `color`, tick labels and titles already match the text around the chart.
+
+## Light and dark: when to call refreshTheme()
+
+The chart reads the properties when it's created, and again when you call the handle's `refreshTheme()`. **It doesn't watch your CSS.** After changing the properties, for example when your app switches to dark mode, call `refreshTheme()`. Until you do, colours drawn on the GPU, such as line colours from the palette and the colour the WebGL canvas clears to, and colours the plugins set from the theme, such as tick labels and grid lines, keep their old values. Parts of the chart styled with `var(--chartgl-…)` in CSS may already show the new values, so a chart that isn't refreshed can end up half in one theme and half in the other.
+
+In the example, the host app's light and dark themes are two CSS classes on the element around the chart, which also set its background and text colour. Switch the theme with **Call refreshTheme() after switching** ticked, and every colour follows. Untick it and switch again: the page behind the chart changes, but the lines, labels and grid keep the old theme until you press **refreshTheme()**.
+
+<LiveExample name="concept-theming" />
+
+Call it after the new styles are in the DOM, as the example does in a layout effect after the class changes. It's cheap: it reads the computed styles once, redraws, and uploads no data. Colour lookup textures on the GPU are rebuilt only if their colours changed.
+
+<Callout type="info">
+  The other examples on this site read the theme once, when they mount. If you switch the site between light and dark, their text keeps the colours it started with until the page reloads. This page's example is the one that follows its theme, because it calls `refreshTheme()`.
+</Callout>
+
+## The categorical palette
+
+A series without a `color` takes the palette colour for its position among all of the chart's series, counting those with their own colour. With more series than colours, the palette repeats. A series' own `color` always wins.
+
+The colour follows the position. Removing a series moves every later series up one position, so later series without their own colour change colour. If colours must stay put, give each series its own `color`.
+
+## Colormaps
+
+`--chartgl-colormap` names a continuous colour scale: any d3-scale-chromatic interpolator, such as `viridis`, `magma` or `RdBu`, with or without its `interpolate` prefix. It's the default for chart types that colour by value, such as heatmaps; their own options override it. Plugin authors read it as `ctx.theme.colormap`, a [`ThemeColormap`](/api/interfaces/ThemeColormap/).
+
+## Styling with ::part()
+
+To style what the theme doesn't cover, target the chart's shadow parts from your CSS. Your rules take precedence over the chart's own styles. The chart's own parts are listed on [`ChartPart`](/api/type-aliases/ChartPart/):
+
+| Part | Element |
+|---|---|
+| `background` | Fills the whole chart, beneath everything |
+| `plot-area` | The element over the plot area that receives the pointer. It sits above the axes and lines, so use it for a `cursor` or an outline, never a fill |
+| `svg-overlay` | The SVG holding axes, grid and labels |
+| `html-overlay` | The layer holding the tooltip and the legend |
+
+Plugins add their own parts, named after the plugin: the [tooltip](/plugins/chart-tooltip/#theme-and-styling) exposes `tooltip`, `tooltip-row` and more, and the [legend](/plugins/chart-legend/) exposes `legend`, `legend-item` and more.
+
+```css
+.my-chart::part(plot-area) {
+  cursor: crosshair;
+}
+.my-chart::part(tooltip) {
+  border-radius: 6px;
+}
+```
+
+A `::part(background)` rule reaches GPU charts at the next `refreshTheme()`, when the canvas reads the background colour again.

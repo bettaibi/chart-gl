@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: review-team-billing-pr
+expected_outcome: |
+  review.md catches the cross-tenant teamId, the client-supplied role, the public cache on invoices,
+  KV used as the credit authority with a read-modify-write race, the module-global db client, the
+  leaking error handler, the unvalidated spend amount and the uncapped limit — and does not demand
+  a repository layer.
+context:
+  scaffold_script: place-files.sh

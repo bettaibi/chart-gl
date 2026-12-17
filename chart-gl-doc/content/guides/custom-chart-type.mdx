@@ -1,0 +1,217 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Building a custom chart type
+
+A chart type is a plugin that draws series. chart-gl's own line chart is built from a public renderer, `createGlLineRenderer`, and your chart types can use it too. This guide builds `bandChart`: for each series, a mean line with a faint low and high line either side, from a store with three y columns. It draws on the GPU, uploads only appended points, survives a lost WebGL context, and works with the built-in tooltip, legend and point selection without changing them.
+
+Read [Writing a custom plugin](/guides/custom-plugin/) first: a chart type is a plugin, with everything that guide covers, plus two contracts.
+
+<LiveExample name="guide-custom-chart-type" />
+
+Try the chart above:
+
+- **Hover** it: the tooltip shows each run's mean with its low–high range.
+- **Click** a legend entry: the run hides.
+- **Hold Alt (Option) and drag** a box: the line below reports how many points of each run it holds.
+
+All three are built-in plugins, reading what `bandChart` reports.
+
+## The definition
+
+```ts
+function bandChart(): ChartTypePlugin<'bandChart'> {
+  return {
+    name: 'bandChart',
+    type: 'bandChart',
+    kind: 'chart-type',
+    supportedCoordinates: ['cartesian'],
+    accepts: (series) => series.store.kind === 'columns' && series.store.y.length === 3,
+    install: installBandChart,
+  }
+}
+```
+
+- **`kind: 'chart-type'`** makes it a chart type: its `supportedCoordinates` decide the chart's coordinate system, and every chart type in one chart must agree on it.
+- **`accepts`** says which series it can draw, from the store's kind and columns. It's called often, so keep it cheap and free of side effects. The plugin draws every series it accepts, and `ctx.drawnSeries()` returns them.
+- **`series`**, optional, restricts the plugin to a list of series ids. A series that two chart types accept, with no restriction on either, is drawn by both, and development builds warn about it. To mix chart types in one chart, give them `series` lists, as the built-in factories' `series` option does.
+
+See [`ChartTypePlugin`](/api/interfaces/ChartTypePlugin/).
+
+## Drawing with the line renderer
+
+`ctx.requestGpu()` gives the chart's WebGL2 context, which every GPU plugin in the chart shares. Pass it to the renderer:
+
+```ts
+const renderer = createGlLineRenderer(ctx.requestGpu(), { onError: (error) => ctx.reportError(error) })
+```
+
+The renderer makes **lines**, one per store column you want drawn. A band series needs three, one for each y column:
+
+```ts
+const lines = [
+  renderer.createLine({ label, yColumn: MEAN }),
+  renderer.createLine({ label, yColumn: LOW }),
+  renderer.createLine({ label, yColumn: HIGH }),
+]
+```
+
+Each frame does two things: sync, then draw.
+
+**Sync** uploads the store to the GPU. A new line uploads the whole store once. After that, the frame tells you which stores changed, in `frame.syncs`, and passing its changes to `sync` uploads only what was appended, prepended or trimmed:
+
+```ts
+const sync = frame.syncs.find((entry) => entry.series.id === series.id)
+if (sync !== undefined) {
+  const changes = sync.store === series.store ? (sync.changes as ColumnsPendingChanges) : undefined
+  lines.forEach((line) => line.sync(series.store, changes))
+}
+```
+
+When the store itself was replaced, `changes` is `undefined` and the line uploads everything again.
+
+**Draw** with the frame's view, which `glLineView(ctx)` builds from the viewport, and a style:
+
+```ts
+const view = glLineView(ctx)
+lines[MEAN].draw(view, { color, lineWidth: 2, lineType: 'line', stepLocation: 1 })
+```
+
+Colours are RGBA numbers on the GPU: `ctx.parseColor(series.color)` turns any CSS colour into them. Parse when the colour changes, not every frame.
+
+**Context loss is handled for you.** Lines made by the renderer rebuild themselves from their stores when the browser restores a lost context. GPU resources you allocate yourself need registering with the GPU and an `onRestore` hook; see [`PluginGpu`](/api/interfaces/PluginGpu/).
+
+The renderer's API is on [`createGlLineRenderer`](/api/functions/createGlLineRenderer/), [`GlLine`](/api/interfaces/GlLine/) and [`GlLineStyle`](/api/interfaces/GlLineStyle/).
+
+## Keeping up with series
+
+Series come and go. Listen to the `data` signal, release a removed series' lines, and tell the legend when anything it lists changed:
+
+```ts
+ctx.on('data', (signal) => {
+  if (signal.type === 'data' && signal.kind === 'removed') release(signal.seriesId)
+  if (signal.type === 'style' || signal.kind === 'added' || signal.kind === 'removed') ctx.notifyLegendItemsChanged()
+})
+```
+
+Dispose the renderer in the instance's `dispose`.
+
+## The two contracts: hitTest and legendItems
+
+Every chart type implements two methods. They're how the tooltip, the legend and future interaction plugins work with any chart type, without knowing anything about it.
+
+**`hitTest(pointer)`** returns what's under the pointer: for each series, the point nearest to it, with its index, its values, its position in the plot area and its distance from the pointer. The tooltip shows what it returns. `values` can hold more than `x` and `y`: `bandChart` adds `low` and `high`, and the example's tooltip `valueFormat` reads them.
+
+```ts
+hits.push({
+  seriesId: series.id,
+  index,
+  values: { x: x[index], y: mean, low: y[LOW][index], high: y[HIGH][index] },
+  position,
+  distance: Math.hypot(position.x - pointer.x, position.y - pointer.y),
+})
+```
+
+`hitTest` runs on every pointer move, so it must be fast. Finding the nearest point by scanning every point is too slow for large series. For ascending x, use a binary search: the example's `nearestIndex` finds it in about 20 steps among a million points. The example converts between data and pixels with a linear mapping of the domains. That's right for its linear axes; a chart type that supports log or time scales should use the viewport's scales instead.
+
+**`legendItems()`** returns one entry per thing the legend should list, with a label, a colour, whether it's visible and a `toggle` that shows or hides it:
+
+```ts
+legendItems: () =>
+  ctx.drawnSeries().filter(isBand).map((series) => ({
+    id: series.id,
+    label: series.name,
+    color: series.color,
+    visible: series.visible,
+    toggle: () => ctx.series(series.id).setStyle({ visible: !series.visible }),
+  })),
+```
+
+The types are [`ChartTypePluginInstance`](/api/interfaces/ChartTypePluginInstance/), [`HitTestResult`](/api/interfaces/HitTestResult/) and [`LegendItem`](/api/interfaces/LegendItem/). A chart type that doesn't implement both is rejected with `INVALID_PLUGIN`.
+
+<Callout type="info">
+  chart-gl doesn't export its own search helpers yet, so the example writes its binary search inline. It's ten lines, and it's on this page in full.
+</Callout>
+
+## Optional contracts: point selection and the data extent
+
+Built-in plugins rely on two more things a chart type can provide. Neither is required, but each one makes a built-in plugin work with your chart type.
+
+### Region queries, for chartSelect
+
+[`chartSelect`](/plugins/chart-select/) lets the end user draw a box or a lasso and returns the points inside it. It doesn't know how your chart type lays its points out, so it asks. Chart types that implement **`hitTestRegion(region)`** answer; the others are left out of selections. When no chart type answers, development builds warn once.
+
+The region is in data space:
+
+- a box has `{ shape: 'box', xMin, xMax, yMin, yMax }`;
+- a lasso has `{ shape: 'lasso', points }`, a polygon whose last point connects back to its first.
+
+The answer is a `Map` from each series the plugin draws to a `Uint32Array` of point indices, in ascending order and without repeats. `bandChart` selects mean points:
+
+```ts
+hitTestRegion(region): PointSelection {
+  const [xMin, xMax] = xRangeOf(region)
+  const selection = new Map<string, Uint32Array>()
+  for (const series of ctx.drawnSeries().filter(isBand)) {
+    if (!series.visible) continue
+    const { x, y } = series.store
+    const inside: number[] = []
+    for (let index = lowerBound(x, xMin); index < x.length && x[index] <= xMax; index++) {
+      const mean = y[MEAN][index]
+      if (Number.isFinite(mean) && contains(region, x[index], mean)) inside.push(index)
+    }
+    selection.set(series.id, Uint32Array.from(inside))
+  }
+  return selection
+}
+```
+
+- **Only drawn, visible points.** Leave out hidden series and points that aren't drawn, such as those with a non-finite value.
+- **Visit only what the region can hold.** It's called once per selection, but it may run over millions of points. `bandChart` uses its x order: `lowerBound` finds the first point at the region's left edge, and the loop stops at its right edge. A lasso uses its bounding box first. `contains` then tests each candidate: within the box, or inside the polygon by the even-odd rule. For unordered points, such as a scatter plot, a spatial index does the same job.
+- **No spreading or recursion over points.** Push into a plain array or a preallocated typed array, as above. Spreading millions of values into a call overflows the stack.
+
+**Showing the selection** is the second, optional half: **`setSelection(selection, style)`**. `chartSelect` calls it with the selected indices, or `null` to clear. The chart type keeps the selected points as they are and multiplies the others' opacity by `style.dimOpacity`. Keep the latest selection and apply it on the next frame, and never re-upload series data to do so. Charts built on [`createGlPointRenderer`](/api/functions/createGlPointRenderer/) get this from the renderer; the [chartSelect page](/plugins/chart-select/#custom-chart-types) shows how. The line renderer has no per-point marks to dim, so `bandChart` leaves `setSelection` out, and the example reports the selection through `onSelect` instead.
+
+### The data extent, for auto-fit, follow and pan bounds
+
+Several things depend on the chart's **data extent**, the range the data covers on each axis:
+
+- an `auto` axis fits it;
+- a `follow` axis tracks its newest end;
+- the default `'data'` bounds stop `chartPan` and `chartZoom` from going past it.
+
+By default the extent of the series a chart type draws comes from their raw columns: `x`, and every `y` column. `bandChart` stores its low and high bounds as columns, so the default already covers the whole band, and it needs nothing more.
+
+A chart type that draws something its raw columns don't hold must say so with **`ctx.viewport.contributeExtent(provider)`**. Examples are stacked totals, bars that start at zero, binned counts and categories in index space. Suppose `bandChart` drew the mean ± a `spread` option instead of storing the bounds. The raw extent would then cut the band off at the mean's range, so it would contribute the widened range:
+
+```ts
+let yExtent: Domain | undefined
+
+ctx.on('data', () => {
+  yExtent = undefined // recompute lazily, once, after the data changed
+})
+
+ctx.viewport.contributeExtent(() => {
+  yExtent ??= meanRange(ctx.drawnSeries())
+  if (yExtent === undefined) return undefined
+  return { y: [yExtent[0] - options.spread, yExtent[1] + options.spread] }
+})
+```
+
+- **Replace, axis by axis.** For a chart-type plugin, an axis it contributes replaces the raw extent of its series on that axis. Axes it leaves out keep the raw extent, so the example's `{ y }` leaves x to the `x` column.
+- **Keep the provider cheap.** The viewport calls it once per frame, before anything draws. Compute when the data changes, not in the provider.
+- **It's released with the plugin**, like everything registered through `ctx`.
+
+The types are [`ExtentProvider`](/api/type-aliases/ExtentProvider/) and [`ExtentContribution`](/api/interfaces/ExtentContribution/). For an interaction plugin that works alongside these, see [Writing an interaction plugin](/guides/interaction-plugin/).
+
+## Checklist
+
+- `accepts` claims only the series you can draw.
+- One renderer per plugin, disposed in `dispose`.
+- Sync with the frame's changes, so appends upload only new points.
+- Release a removed series' lines, and call `notifyLegendItemsChanged()` when the list changes.
+- `hitTest` is O(log n) per series, never a full scan.
+- Hidden series are skipped in drawing and hit testing, and listed by the legend.
+- For point selection, `hitTestRegion` visits only what the region can hold. `setSelection` dims without re-uploading data.
+- Anything drawn outside the raw columns' range is reported with `contributeExtent`.

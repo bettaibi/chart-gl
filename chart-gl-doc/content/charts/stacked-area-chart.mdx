@@ -1,0 +1,125 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Stacked area chart
+
+`stackedAreaChart()` stacks several series that share one x sequence and fills each one as a layer on the GPU. Each band shows one part, and the top of the stack shows the total. Everything that isn't about stacking, such as colours, fill opacity, the visible range and context loss, works as in the [area chart](/charts/area-chart/).
+Every option is listed in the generated [`StackedAreaChartOptions` reference](/api/interfaces/StackedAreaChartOptions/), and the factory in [`stackedAreaChart`](/api/functions/stackedAreaChart/).
+
+## A minimal stacked area chart
+
+Pass `stackedAreaChart()` in `plugins`, and one series per layer in `series`. The first series is the bottom layer. Each layer is filled in its series' `color`, or in the theme's palette colour for its position when it has none.
+
+Hover to read each layer's value and the running total up to that layer: the top row's running total is the total of the whole stack. Click a legend item to hide or show a layer.
+
+<LiveExample name="stacked-area-chart-minimal" />
+
+## Layers are series
+
+Each series the chart draws is one layer: every series that holds a columns store, or only the series listed in the `series` option. Because a layer is a series, everything you do to a series works on its layer:
+
+- **The legend** lists one item per layer, and its toggle shows or hides that layer.
+- **The tooltip** names each row after the layer's series, in its colour.
+- **`setStyle({ name, color, visible })`** on the handle, or the same fields in the `series` prop, rename, recolour, hide or show a layer.
+
+Layers stack in the order of the chart's series, whatever the order of the `series` option. A layer's values are its series' first `y` column. Other `y` columns and `y0` are ignored.
+
+## Data
+
+- **Every layer has the same points.** Every layer must have the same number of points, with the same x values in the same order. The simplest way is to pass one `Float64Array` as every series' `x`: typed arrays are adopted by reference, so the layers share it at no cost. If the layers have different lengths, the chart draws nothing and reports a `ChartGLError` with code `INVALID_DATA` through `onError`, naming the series, until the lengths agree again.
+- **x must be ascending** (non-decreasing; equal neighbours are allowed). Only the points in view are drawn, plus one either side so the fill reaches both plot edges.
+- **Non-finite values leave a gap.** A `NaN`, `Infinity` or `-Infinity` value isn't drawn: that layer has a gap at that point, and the layers above it stack as if its value were 0. This differs from the area chart, which rejects such values.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing it in. Change data only through the chart's handle.
+
+In development builds, the chart also checks that the first layer's x is ascending, and that every other layer's x equals it. If either check fails, nothing is drawn and the chart reports `INVALID_DATA`, naming the series and the index of the first bad point, never the values. Production builds skip these per-point checks: such data then draws incorrectly, but nothing throws.
+
+A stack with fewer than two points encloses no area, so it draws nothing and gives no hover result. No error is reported for it. With an `auto` y axis, the y domain covers every stacked bound and 0, so the whole stack is in view, total included.
+
+## Hiding a layer restacks
+
+Hiding a layer, from the legend or with `visible: false`, takes it out of the stack. The layers above it drop down to close the gap, and an `auto` y axis fits the new total. Showing it again puts it back in its place.
+
+Hiding or showing a layer recomputes the stacked bounds on the CPU and uploads them again, but never uploads your series' own data. With millions of points, that costs about as much as loading the stack once. Changing a layer's colour or name uploads nothing.
+
+Hiding every layer leaves an empty plot, with no error.
+
+## Mixed-sign data: the stack offset
+
+The `offset` option says how negative values stack:
+
+- **`'diverging'`**, the default: values of 0 or more stack upward from 0, and negative values stack downward from 0. Positive and negative parts never overlap.
+- **`'zero-based'`**: each layer starts where the layer below it ends, from 0, whatever the sign of its values. A negative value draws its band downward from the layer below, overlapping it.
+
+For data that's all positive, or all negative, both give the same picture. Switch between them below. Changing the offset restacks every layer, as hiding a layer does.
+
+<LiveExample name="stacked-area-chart-offsets" />
+
+## Fill opacity
+
+The `fillOpacity` option and the theme's `--chartgl-fill-opacity` custom property work exactly as in the area chart: see [Fill opacity](/charts/area-chart/#fill-opacity). Changing either uploads nothing.
+
+```tsx
+stackedAreaChart({ fillOpacity: 0.6 })
+```
+
+## Streaming
+
+Stream points through the chart's handle, as for the [line chart](/charts/line-chart/#streaming), with one rule: **every layer gets the same points in the same task**. Append, prepend or trim each layer's series one after the other, then call `update()`. The next frame then stacks only the new points and uploads only them. With the viewport's x axis in `follow` mode, new points appear stacked at the right edge.
+
+```tsx
+const x = Float64Array.from([t1, t2, t3]);
+chart.series('cpu').append({ x, y: cpu });
+chart.series('io').append({ x, y: io });
+chart.series('network').append({ x, y: network });
+chart.update();
+```
+
+If a frame runs while some layers have new points and others don't, the chart reports `INVALID_DATA` and draws nothing for that frame. It catches up as soon as the lengths agree again. See also [Streaming data](/guides/streaming-data/).
+
+<LiveExample name="stacked-area-chart-streaming" />
+
+## Hover and legend
+
+The stacked area chart implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: for each visible layer, the point nearest the pointer in x, found by binary search. Each hit has the point's index and four values: `x`, `y`, the layer's own value, and `lower` and `upper`, its stacked bounds. `upper` is the running total up to and including that layer. The hit's position is on the layer's upper bound. A hidden layer gives no hit, and neither does a layer whose point lies outside the plot area or in a gap.
+- **`legendItems`**: one item per layer, with its series' name, colour and visibility, and a `toggle` that shows or hides it.
+
+The tooltip shows `y`, each layer's own value. To show the running total as well, read `upper` from the hit in a [value formatter](/plugins/chart-tooltip/#formatting-values), as the first example does:
+
+```tsx
+chartTooltip({
+  valueFormat: (value, { hit, defaultLabel }) =>
+    hit.values.upper === undefined
+      ? defaultLabel
+      : `${defaultLabel} (running total ${hit.values.upper.toLocaleString()})`,
+})
+```
+
+## Runtime API
+
+`stackedAreaChart` has no API of its own on the handle: `handle.plugin('stackedAreaChart')` returns `undefined`. Change it at runtime by passing new options, and change its layers through their series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds points at one end of one layer. Do it for every layer before the next frame. Only the new points are stacked and uploaded. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes points at one end of one layer. Do it for every layer alike. |
+| `handle.series(id).replace(data)` | Replaces one layer's data. Every layer is restacked and the stacked bounds are uploaded whole. |
+| `handle.series(id).setStyle({ color, name })` | Recolours or renames a layer. No data is uploaded. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a layer, which restacks the others. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the chart rebuilds its GPU resources from the stacked bounds it already holds, and redraws the same stack. You don't need to supply the data again. When the chart unmounts, every texture and program it created is deleted, and the stacked bounds are released.
+
+<Callout type="info">
+  The stacked area chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The stacked area chart is built from two exported building blocks: [`createStackTransform`](/api/functions/createStackTransform/), which turns aligned layers into lower and upper bounds and keeps them up to date as data streams in, and [`createGlAreaRenderer`](/api/functions/createGlAreaRenderer/), which fills the region between two columns of a store. A custom stacked chart type can combine them the same way.

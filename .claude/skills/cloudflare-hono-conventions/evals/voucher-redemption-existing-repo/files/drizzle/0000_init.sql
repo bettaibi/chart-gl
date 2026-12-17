@@ -1,0 +1,6 @@
+CREATE TABLE "user" ("id" text PRIMARY KEY, "email" text NOT NULL UNIQUE, "role" text DEFAULT 'user' NOT NULL, "created_at" timestamptz DEFAULT now() NOT NULL);
+CREATE TABLE "credit_accounts" ("user_id" text PRIMARY KEY REFERENCES "user"("id"), "balance" integer DEFAULT 0 NOT NULL, "updated_at" timestamptz DEFAULT now() NOT NULL, CONSTRAINT "credit_accounts_balance_non_negative" CHECK ("balance" >= 0));
+CREATE TABLE "credit_ledger" ("id" text PRIMARY KEY, "user_id" text NOT NULL REFERENCES "user"("id"), "amount" integer NOT NULL, "reason" text NOT NULL, "reference_id" text, "created_at" timestamptz DEFAULT now() NOT NULL);
+CREATE INDEX "credit_ledger_user_created_idx" ON "credit_ledger" ("user_id", "created_at");
+CREATE TABLE "vouchers" ("id" text PRIMARY KEY, "code" text NOT NULL, "credits" integer NOT NULL, "max_uses" integer NOT NULL, "used_count" integer DEFAULT 0 NOT NULL, "expires_at" timestamptz, "created_by" text NOT NULL REFERENCES "user"("id"), "created_at" timestamptz DEFAULT now() NOT NULL, CONSTRAINT "vouchers_credits_positive" CHECK ("credits" > 0), CONSTRAINT "vouchers_max_uses_positive" CHECK ("max_uses" > 0));
+CREATE UNIQUE INDEX "vouchers_code_idx" ON "vouchers" ("code");

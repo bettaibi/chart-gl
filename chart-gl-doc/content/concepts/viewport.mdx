@@ -1,0 +1,66 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Viewport
+
+The viewport decides which part of the data is visible: the domain of each axis. It's the only thing that sets the domains. Zoom, pan, your app and any plugin all send it requests, and it applies its constraints to every one of them, then commits one state per frame that every plugin draws from.
+The host app reaches it through the chart handle's `viewport`, a [`ViewportApi`](/api/interfaces/ViewportApi/). Its initial configuration is the `viewport` prop, a [`ViewportOptions`](/api/interfaces/ViewportOptions/).
+
+## Modes: auto, fixed and follow
+
+Each axis has a mode ([`XAxisMode`](/api/type-aliases/XAxisMode/)):
+
+| Mode | What the domain does |
+|---|---|
+| `auto` | Fits the data, and refits whenever it changes. A linear y axis is rounded outward to nice values. The default. |
+| `fixed` | Stays where it was put, until a request moves it. |
+| `follow` | x only. Keeps its width and moves with live data, so its upper end is always the newest x. For streaming. |
+
+**Follow mode** needs a width: give the x axis a `domain` along with `mode: 'follow'`, such as `viewport={{ x: { mode: 'follow', domain: [0, 500] } }}`. Development builds throw without one.
+
+**User interaction leaves `auto` and `follow`.** When the user zooms or pans, the axes that moved become `fixed`, so the view stays where the user put it, even while data streams in. The app can return to following with `viewport.setMode({ x: 'follow' })`, or to the initial view with `viewport.reset()`.
+
+The example streams a random walk with x in follow mode. Zoom or pan it and watch the mode change, then use the buttons, which call the handle. The **View** line is written by `onViewportChange`.
+
+<LiveExample name="concept-viewport" />
+
+Zoom with Ctrl/⌘ + wheel or a trackpad pinch, and pan by dragging. On a touch screen, pinch with two fingers to zoom and drag with one to pan.
+
+## Setting the view from the handle
+
+| Call | What it does |
+|---|---|
+| `viewport.request({ x: [0, 200] })` | Asks for a domain, applied on the next frame. A `follow` axis keeps following with the new width, an `auto` axis becomes `fixed`. Add `modes` to set the mode explicitly: `request({ x: [0, 200], modes: { x: 'fixed' } })`. |
+| `viewport.setMode({ x: 'follow' })` | Changes modes only. |
+| `viewport.reset()` | Returns every axis to the domains and modes of the `viewport` prop, or to `auto` without one. |
+| `viewport.state` | The committed state: each axis' domain, mode and scale type. |
+| `viewport.scales` | The d3 scales, for reading. See [Using D3 inside plugins](/guides/d3-in-plugins/). |
+
+See [`ViewportRequest`](/api/interfaces/ViewportRequest/) for the order requests are applied in. Requests sent within one frame are applied in order, and only the result is committed.
+
+The `viewport` prop is an initial value. Its domains and modes apply when the chart is created and on `reset()`, never to the current view. Changing the prop later changes the scale types and constraints at once. It's compared by value, so an inline object is fine.
+
+## Constraints
+
+Constraints apply to every committed state, whoever asked for it ([`ViewportConstraintOptions`](/api/interfaces/ViewportConstraintOptions/)):
+
+- **`bounds`**: where each axis' domain may go. The default, `'data'`, lets the user pan and zoom out only as far as the data reaches. `[min, max]` sets fixed bounds, and either end may be infinite.
+- **`minExtent` and `maxExtent`**: how far the user can zoom in and out, in data units. The checkbox in the example sets `minExtent` on x.
+- **`aspectLock`**: one data unit covers the same number of pixels on x and y, as a PCA plot needs. Where the requested domains don't have that ratio, one axis is widened around its centre, so everything requested stays visible.
+
+Set them per axis in the `viewport` prop, or later with `viewport.setConstraints({ x: { minExtent: 100 } })`. Setting a field to `undefined` returns it to its default. A constraint the host app sets takes precedence over one a plugin sets.
+
+## viewportchange and onViewportChange
+
+When the committed state changes, the chart calls `onViewportChange` and emits the `viewportchange` event with the new state, a [`ViewportChangeEvent`](/api/type-aliases/ViewportChangeEvent/). It fires at most once per frame. While data streams in follow mode, that's every frame.
+
+<Callout type="warning">
+  Don't store the viewport state in React state on every change: that re-renders your component up to 60 times a second. Write it into the DOM through a ref, as the example does, throttle it, or keep only the part you need.
+</Callout>
+
+Inside a plugin, the same state arrives as the `viewport` signal, before the plugin draws its frame.
+
+## Scales are read-only
+
+Plugins and your app read the viewport's d3 scales, and never change their domain. Development builds throw a `ChartGLError` with code `SCALE_DOMAIN_MUTATED` when `domain(…)` or `nice()` is called on one. To change the view, send a request. For a scale you can change, use `scale.copy()`.

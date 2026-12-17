@@ -1,0 +1,157 @@
+diff --git a/src/app.ts b/src/app.ts
+index 3c1e2aa..9b0f4d1 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1,20 +1,29 @@
+ import { Hono } from 'hono';
++import { compress } from 'hono/compress';
+ import type { AppEnv } from './env';
+ import { sessionMiddleware } from './middleware/session';
+ import { coursesRoutes } from './modules/courses/routes';
++import { billingRoutes } from './modules/billing/routes';
+
+ export const app = new Hono<AppEnv>();
+
++app.use('*', compress());
+ app.use('*', sessionMiddleware);
+
+ app.route('/courses', coursesRoutes);
++app.route('/billing', billingRoutes);
+
+ app.onError((err, c) => {
+-  console.error(JSON.stringify({ level: 'error', path: c.req.path, message: err.message }));
+-  return c.json({ error: { code: 'internal_error', message: 'Internal server error' } }, 500);
++  console.error(JSON.stringify({ level: 'error', path: c.req.path, message: err.message, headers: Object.fromEntries(c.req.raw.headers) }));
++  return c.json({ error: { code: 'internal_error', message: err.message, stack: err.stack } }, 500);
+ });
+diff --git a/src/modules/billing/db.ts b/src/modules/billing/db.ts
+new file mode 100644
+index 0000000..5d2a1c4
+--- /dev/null
++++ b/src/modules/billing/db.ts
+@@ -0,0 +1,14 @@
++import postgres from 'postgres';
++import { drizzle } from 'drizzle-orm/postgres-js';
++import * as schema from '../../../db/schema';
++
++// Reuse one client across requests to save connections.
++let db: ReturnType<typeof drizzle<typeof schema>> | undefined;
++
++export function getDb(env: Env) {
++  if (!db) {
++    db = drizzle(postgres(env.HYPERDRIVE.connectionString), { schema });
++  }
++  return db;
++}
+diff --git a/src/modules/billing/service.ts b/src/modules/billing/service.ts
+new file mode 100644
+index 0000000..a71c0e2
+--- /dev/null
++++ b/src/modules/billing/service.ts
+@@ -0,0 +1,44 @@
++import { desc, eq } from 'drizzle-orm';
++import { invoices } from '../../../db/schema';
++import { getDb } from './db';
++
++export async function listTeamInvoices(env: Env, teamId: string, limit: number) {
++  return getDb(env)
++    .select({
++      id: invoices.id,
++      number: invoices.number,
++      amountCents: invoices.amountCents,
++      currency: invoices.currency,
++      status: invoices.status,
++      issuedAt: invoices.issuedAt,
++    })
++    .from(invoices)
++    .where(eq(invoices.teamId, teamId))
++    .orderBy(desc(invoices.issuedAt))
++    .limit(limit);
++}
++
++export async function getTeamCredits(env: Env, teamId: string) {
++  const raw = await env.BILLING_KV.get(`credits:${teamId}`);
++  return raw ? Number(raw) : 0;
++}
++
++export async function spendTeamCredits(env: Env, teamId: string, amount: number) {
++  const current = await getTeamCredits(env, teamId);
++  if (current < amount) {
++    throw new Error('Insufficient credits');
++  }
++  await env.BILLING_KV.put(`credits:${teamId}`, String(current - amount));
++  return current - amount;
++}
++
++export async function topUpTeamCredits(env: Env, teamId: string, amount: number) {
++  const current = await getTeamCredits(env, teamId);
++  await env.BILLING_KV.put(`credits:${teamId}`, String(current + amount));
++  return current + amount;
++}
+diff --git a/src/modules/billing/routes.ts b/src/modules/billing/routes.ts
+new file mode 100644
+index 0000000..c4e9b17
+--- /dev/null
++++ b/src/modules/billing/routes.ts
+@@ -0,0 +1,52 @@
++import { Hono } from 'hono';
++import { zValidator } from '@hono/zod-validator';
++import { z } from 'zod';
++import type { AppEnv } from '../../env';
++import { requireSession } from '../../middleware/session';
++import { listTeamInvoices, spendTeamCredits, topUpTeamCredits, getTeamCredits } from './service';
++
++export const billingRoutes = new Hono<AppEnv>();
++
++billingRoutes.use('*', requireSession);
++
++billingRoutes.get(
++  '/invoices',
++  zValidator('query', z.object({ teamId: z.string(), limit: z.coerce.number().int().default(50) })),
++  async (c) => {
++    const { teamId, limit } = c.req.valid('query');
++    const items = await listTeamInvoices(c.env, teamId, limit);
++    c.header('Cache-Control', 'public, s-maxage=300');
++    return c.json({ items });
++  },
++);
++
++billingRoutes.get('/credits', zValidator('query', z.object({ teamId: z.string() })), async (c) => {
++  const { teamId } = c.req.valid('query');
++  return c.json({ credits: await getTeamCredits(c.env, teamId) });
++});
++
++billingRoutes.post(
++  '/credits/spend',
++  zValidator('json', z.object({ teamId: z.string(), amount: z.number() })),
++  async (c) => {
++    const { teamId, amount } = c.req.valid('json');
++    const remaining = await spendTeamCredits(c.env, teamId, amount);
++    return c.json({ remaining });
++  },
++);
++
++billingRoutes.post(
++  '/credits/top-up',
++  zValidator('json', z.object({ teamId: z.string(), amount: z.number().int().positive(), role: z.enum(['member', 'owner']) })),
++  async (c) => {
++    const { teamId, amount, role } = c.req.valid('json');
++    if (role !== 'owner') {
++      return c.json({ error: { code: 'forbidden', message: 'Only owners can top up' } }, 403);
++    }
++    const balance = await topUpTeamCredits(c.env, teamId, amount);
++    return c.json({ balance });
++  },
++);
+diff --git a/wrangler.jsonc b/wrangler.jsonc
+index 1f0c2b3..7e8a9d0 100644
+--- a/wrangler.jsonc
++++ b/wrangler.jsonc
+@@ -5,5 +5,8 @@
+   "compatibility_flags": ["nodejs_compat"],
+   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90" }],
++  "kv_namespaces": [
++    { "binding": "BILLING_KV", "id": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }
++  ],
+   "vars": { "APP_ORIGIN": "https://app.example.com" }
+ }

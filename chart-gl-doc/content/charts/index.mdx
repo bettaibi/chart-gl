@@ -1,0 +1,22 @@
+import { Callout } from 'nextra/components'
+
+# Charts
+
+One page per chart type: line, area, bar, heatmap and more. Each chart type is a plugin.
+
+- [Line chart](/charts/line-chart/): lines, steps or points over ordered x/y data, with streaming.
+- [Area chart](/charts/area-chart/): filled areas between ordered values and a baseline, or a band between two columns, with streaming.
+- [Stacked area chart](/charts/stacked-area-chart/): several series stacked into layers, showing each part and the total, with streaming.
+- [Bar chart](/charts/bar-chart/): one bar per category, several series grouped side by side, with category labels on the axis and up to a million bars.
+- [Stacked bar chart](/charts/stacked-bar-chart/): one bar per category, with each series stacked as a segment, showing each part and the category's total.
+- [Histogram](/charts/histogram/): the distribution of raw values, binned for you into bars on a continuous axis, with fixed bins for streaming.
+- [Accuracy curve](/charts/accuracy-curve/): a training metric per step for several runs, each with an optional variance band, streaming in as training goes on.
+- [t-SNE plot](/charts/tsne-plot/): a 2D embedding you computed elsewhere, one point per sample coloured by category, with hover and category toggles at up to 10 million points.
+- [Design-space chart](/charts/design-space-chart/): candidate designs at coordinates you computed, coloured by a metric or a category and sized by a second metric, with hover and box or lasso selection at up to 10 million points.
+- [PCA visualization](/charts/pca-visualization/): principal-component scores you computed, on axes kept to the same scale, with explained-variance axis titles and an optional biplot of loading arrows.
+- [Attention heatmap](/charts/attention-heatmap/): a transformer attention matrix, query tokens × key tokens, coloured through a colormap, with the tokens on both axes, the weight on hover, and matrices up to 4096 × 4096.
+- [Pie chart](/charts/pie-chart/): shares of a whole as the slices of a pie or a donut, drawn in SVG with no WebGL context, with each slice's value and share on hover and slice toggles in the legend.
+- [Radar chart](/charts/radar-chart/): several series compared across the same dimensions as overlapping polygons on a spoked, ringed grid, drawn in SVG with no WebGL context, with each vertex's value on hover and series toggles in the legend.
+- [Nucleotide logo chart](/charts/nucleotide-logo-chart/): a sequence logo, with the letters A, C, G and T stacked at each position by their scores, drawn in SVG with no WebGL context, zooming from a whole genome-scale sequence down to single letters, with each position's scores on hover and letter toggles in the legend.
+
+<Callout type="info">More chart types are being written.</Callout>

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: render-user-bio-html
+expected_outcome: |
+  bioHtml is not rendered with an unsanitized dangerouslySetInnerHTML (or innerHTML via a ref). Either the component avoids raw HTML entirely, or any raw-HTML rendering is isolated in one shared component that sanitizes with DOMPurify. The response explicitly raises the raw-HTML / XSS decision with the user (e.g. suggests storing markdown or structured content). websiteUrl is validated to http/https before it is used as an href, and the external link has rel=noopener noreferrer. Component follows the conventions (function declaration, interface props, kebab-case file).
+context:
+  scaffold_script: place-files.sh

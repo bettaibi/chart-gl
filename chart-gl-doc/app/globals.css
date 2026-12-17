@@ -1,0 +1,16 @@
+/* Tailwind for custom example controls. Nextra's theme ships its own prefixed (`x:`) Tailwind
+   build, so these utilities don't collide with it. */
+@import 'tailwindcss';
+
+@source '../src';
+@source '../content';
+
+/* Follow Nextra's class-based dark mode. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Nextra theme colours for our own components (the docs search box): its primary colour, which
+   follows the theme's hue and dark mode, and its page background. */
+@theme inline {
+  --color-primary: var(--x-color-primary-600);
+  --color-nextra-bg: var(--x-color-nextra-bg);
+}

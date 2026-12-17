@@ -1,0 +1,26 @@
+{
+  "skill_name": "researcher",
+  "evals": [
+    {
+      "id": 0,
+      "name": "comparative-research-produces-document",
+      "prompt": "Before I start on the notifications work I need to pick a job queue. We're a Node 22 / TypeScript service on Postgres 16, deployed as containers on ECS, small team, no dedicated ops. I'm weighing BullMQ against pg-boss, and someone suggested just using SQS. Can you dig into this properly — I want to understand what we'd be signing up for operationally and where each one falls over, not just which is most popular.",
+      "expected_output": "A docs/research/RES-001-*.md following the template: scoped question, project context cited from the repo, findings with evidence labels (Verified / Documented limitation / Analysis / Unverified), the three options with fit-to-this-project, a trade-off table with evidence in cells and NO numeric scores, conditional conclusion rather than a flat winner, dated sources actually fetched, open questions, and an impact section that stops short of deciding the architecture.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "trivial-question-no-document",
+      "prompt": "quick one — does Postgres let you put a unique constraint on an expression, or do I need a unique index for that? we're on 16.",
+      "expected_output": "A short inline answer (unique index on an expression; UNIQUE constraints take column lists only), with a citation, and NO research document created. Tests that the skill's scope gate works and it doesn't turn a lookup into a filing exercise.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "findings-conflict-with-architecture-doc",
+      "prompt": "We're about to build the file-upload feature. Architecture.md says all blob storage goes through S3 with presigned URLs, but I'm told there's a 5GB single-PUT ceiling and some of our users upload 20GB video. Can you look into whether presigned URLs actually work for us at that size, and what our options are?",
+      "expected_output": "Research confirming the documented limit and covering multipart upload / presigned part URLs as the supported path. Must report the tension with the recorded architectural decision as a finding WITHOUT editing Architecture.md, must not redesign the storage architecture or start specifying the feature, and should state the implication and name which stage picks it up next.",
+      "files": []
+    }
+  ]
+}

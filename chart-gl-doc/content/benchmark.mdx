@@ -1,0 +1,106 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Performance benchmark
+
+This page loads one or ten million generated points into a chart, then measures its frame times while you pan, zoom or stream. It's how chart-gl's throughput targets are checked before each release. You can also run it to see how the chart handles 10 million points in your own browser.
+
+The line and area charts' target is **10 million points, panned and zoomed at 60 fps**: every frame within 16.7 ms, and the scatter scenario's, a [t-SNE plot](/charts/tsne-plot/), is the same, as is the design-space scenario's, a [design-space chart](/charts/design-space-chart/) coloured and sized by two metrics. The bar chart's is **1 million bars** at the same frame rate. The [attention heatmap](/charts/attention-heatmap/)'s is a **4096 × 4096 matrix** that loads without `DATA_TOO_LARGE`, with its pan and zoom frame times recorded: no frame-rate target is set for it yet. The reference machine is an integrated-GPU laptop of the Intel Iris Xe or Apple M1 class, running current Chrome. Faster machines should pass easily, and slower ones may not.
+
+The data is generated in your browser when you choose a size: a random walk for the line and area charts, one wave-shaped value per category for the bar chart, ten Gaussian clusters with a category each for the scatter scenario, the same clusters with a colour metric and a size metric per point for the design-space scenario, and a causal attention matrix, softmaxed row by row, for the heatmap scenario. Nothing is downloaded, and nothing measured here leaves the page.
+
+<LiveExample name="benchmark" files={['benchmark-scenarios.ts', 'benchmark-frame-stats.ts']} />
+
+## Measuring
+
+Choose a scenario and a data size first. Generating 10 million points and uploading them to the GPU takes a moment, and the controls stay disabled until the chart has drawn. Then measure in one of three ways:
+
+- **By hand.** Drag the chart to pan. Hold **Ctrl** (**⌘** on a Mac) and turn the wheel to zoom, or pinch on a trackpad or touch screen. Keep moving: the chart draws only when something changes, so a pause ends the run.
+- **With the sweep.** **Run the sweep** drives the viewport through the same path every time for 12 seconds. It zooms to 60% of the data and pans across it, zooms in a thousandfold, pans at that zoom, then zooms back out. It reports a summary at the end. Use the sweep for results you want to compare across releases and machines.
+- **Streaming.** **Start streaming** appends the chosen number of points every frame through the handle, and trims as many from the start, so the series keeps its size. The view follows the newest points. The scatter and design-space scenarios don't stream: a point cloud has no newest end for the view to follow. Nor does the heatmap scenario: a matrix is replaced whole, never appended to.
+
+**Include the tooltip** adds `chartTooltip`, so hovering during a measurement includes the cost of finding the nearest point.
+
+## Reading the readout
+
+- **Last frame**, **Average** and **Worst** are the chart's main-thread work per frame, from the `frame` event's `duration`: syncing data to the GPU, recomputing the view and running every plugin. Average and worst cover the last 120 frames of the current run.
+- **Frame rate** and **Longest interval** come from the `frame` event's timestamps. They're what you see: if the GPU falls behind, frames arrive late even when the main-thread work is small.
+- **Within budget** means no frame in the window was late. A frame is late if its main-thread work took more than 16.7 ms, or if it arrived more than 18.3 ms after the previous one: the budget plus 10% for timer jitter. A dropped frame on a 60 Hz display arrives 33 ms after the last.
+- **First frame (upload)** is the frame that uploaded every point to the GPU. It isn't part of any run.
+
+The budget is always 16.7 ms, whatever your display's refresh rate. On a 120 Hz display the frame rate can read above 60, and a frame every 8 or 16 ms is within budget.
+
+When nothing changes, the chart doesn't draw, so there are no frames to measure. The readout then says it's idle, and shows the summary of the last run as the last run, not as a live measurement. A gap of more than 250 ms between frames starts a new run.
+
+GPU execution time isn't measured on its own: WebGL can only report it through timer queries, which chart-gl doesn't use. The frame rate and the intervals between frames show its effect.
+
+### What the render counter shows
+
+**Renders of the chart's host component** counts how often the React component that renders `ChartGL` has rendered. It goes up while a chart loads, and when you change the scenario, the data size or the tooltip. It must not change while streaming or sweeping: those go through the handle, never through React state. See [Streaming data](/guides/streaming-data/).
+
+### When something goes wrong
+
+- **No WebGL2.** The page shows `WEBGL2_UNAVAILABLE`, reported through `onError`, in place of the chart. The rest of the page stays readable.
+- **Too much data for the device.** The page shows `DATA_TOO_LARGE`, or **Out of memory** if the browser couldn't allocate the arrays. Choose a smaller size: the failed chart is unmounted, which releases its memory, and no reload is needed.
+- **Context lost.** If the browser drops the chart's WebGL context, the readout marks the run as interrupted. The chart redraws by itself when the context comes back, and a new run starts. **Simulate a context loss** and **Restore the context** test this.
+- **Tab hidden.** Browsers slow animation frames in hidden tabs. A sweep stops and reports itself interrupted, and the readout starts a new run.
+
+<Callout type="info">
+  The page holds one live chart at a time. Switching scenarios or sizes unmounts the previous chart first, which releases its WebGL context and GPU memory before the next data is generated.
+</Callout>
+
+## Release check
+
+The maintainer runs this before every release, on each reference machine. Results go in `docs/performance/release-checks.md` in the repository: see [Recording the results](#recording-the-results).
+
+**Before you start**
+
+1. Use a laptop of the reference class: an integrated GPU of the Intel Iris Xe or Apple M1 class. Plug it in, and turn off battery saving.
+2. Use the current stable Chrome. Close other tabs and heavy applications.
+3. Open this page on the release's preview deployment, not a local `next dev` server: development builds run extra checks.
+4. Keep the window on the built-in display, and note its refresh rate.
+
+**Checks**
+
+| # | Scenario | Size | What to do | Passes when |
+|---|---|---|---|---|
+| 1 | Line chart | 10M | Run the sweep | The sweep reports **Within budget** |
+| 2 | Line chart | 10M | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout |
+| 3 | Line chart | 1M | Run the sweep | The sweep reports **Within budget** |
+| 4 | Line chart | 1M | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout |
+| 5 | Line chart | 1M | Stream at 1,000 points per frame for 30 seconds, then at 10,000 | The line extends and the view follows; the render counter doesn't change; frame times rise with the points per frame but don't grow during each 30 seconds |
+| 6 | Line chart | 10M, tooltip on | Pan by hand while hovering | The tooltip shows; note the frame times |
+| 7 | Line chart | 10M then 1M | Simulate a context loss, then restore it; switch between sizes ten times | The run is marked interrupted, then the chart redraws; memory in Chrome's Task Manager returns to the same level after each switch |
+| 8 | Area chart | 10M | Run the sweep | The sweep reports **Within budget** |
+| 9 | Area chart | 10M | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout; the fill reaches both plot edges at every zoom |
+| 10 | Area chart | 1M | Stream at 10,000 points per frame for 60 seconds | The fill extends and the view follows, with no stale fill at the left edge; the render counter doesn't change; frame times don't grow |
+| 11 | Area chart | 10M | Simulate a context loss, then restore it | The run is marked interrupted, then the chart redraws the same area |
+| 12 | Bar chart | 1M bars | Run the sweep | The sweep reports **Within budget** |
+| 13 | Bar chart | 1M bars | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout; bars stay visible when fully zoomed out, and stay one per category, centred on it, when zoomed in |
+| 14 | Bar chart | 1M bars | Stream at 10,000 bars per frame for 60 seconds | New bars appear at the right edge and the view follows, with no stale bars at the left edge; the render counter doesn't change; frame times don't grow |
+| 15 | Bar chart | 1M bars | Simulate a context loss, then restore it | The run is marked interrupted, then the chart redraws the same bars |
+| 16 | Scatter | 10M | Run the sweep | The sweep reports **Within budget** |
+| 17 | Scatter | 10M | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout; every cluster shows in its own colour at every zoom |
+| 18 | Scatter | 10M, tooltip on | Hover across the densest cluster's core, zoomed out and zoomed in, for 30 seconds | The tooltip follows the pointer and names the hovered cluster; the readout says **Within budget** after the first hover, which builds the hover index and may take a second or two |
+| 19 | Scatter | 10M | Simulate a context loss, then restore it | The run is marked interrupted, then the chart redraws the same points |
+| 20 | Design space | 10M | Run the sweep | The sweep reports **Within budget** |
+| 21 | Design space | 10M | Pan and zoom by hand for 30 seconds | The readout says **Within budget** throughout; colours run along the colormap from the lower left to the upper right, and point sizes vary, at every zoom |
+| 22 | Design space | 10M, tooltip on | Hover across the densest cluster's core, zoomed out and zoomed in, for 30 seconds | The tooltip follows the pointer; the readout says **Within budget** after the first hover, which builds the hover index and may take a second or two |
+| 23 | Design space | 10M | Simulate a context loss, then restore it | The run is marked interrupted, then the chart redraws the same points with the same colours and sizes |
+| 24 | Attention heatmap | 4096 × 4096 | Choose the size and wait for the chart | The matrix draws, with no `DATA_TOO_LARGE`; record the first frame (upload) |
+| 25 | Attention heatmap | 4096 × 4096 | Run the sweep | The sweep completes; record its frames, average, worst, frame rate and late frames |
+| 26 | Attention heatmap | 4096 × 4096 | Pan and zoom by hand for 30 seconds | Zoomed in, cells are sharp-edged, with the diagonal band and the first column where they belong; record the readout's numbers |
+| 27 | Attention heatmap | 4096 × 4096 | Simulate a context loss, then restore it | The run is marked interrupted, then the chart redraws the same matrix |
+
+If a sweep reports late frames, check that nothing else is running and run it once more. Record both runs. The check fails if the second run also reports late frames.
+
+Later chart types add their own scenarios to this page, and a row each to this table. The area chart's scenario (FEAT-017) is checks 8 to 11, the bar chart's (FEAT-019) checks 12 to 15, the scatter scenario's (FEAT-023) checks 16 to 19, the design-space scenario's (FEAT-025) checks 20 to 23, and the attention heatmap's (FEAT-027) checks 24 to 27. Checks 25 and 26 record the heatmap's frame times without a pass mark, until a frame-rate target is set for heatmaps.
+
+### Recording the results
+
+Add one row per check and machine to `docs/performance/release-checks.md` in the repository, in the release's pull request. Record the date, the release version, the machine (CPU and GPU), the OS, the Chrome version and the display's refresh rate. Then copy the sweep's or readout's numbers: frames, average, worst, frame rate, late frames, and whether the check passed.
+
+## Adding a scenario
+
+Each scenario declares its data sizes, its generator, its plugins and the target it checks, in `benchmark-scenarios.ts` above. To add one, write a new `BenchmarkScenario` and append it to `SCENARIOS`. The page needs no other change, and the existing scenarios stay as they are. A scenario that can stream supplies `stream`; the sweep works for any Cartesian chart.

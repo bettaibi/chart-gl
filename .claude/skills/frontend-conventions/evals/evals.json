@@ -1,0 +1,26 @@
+{
+  "skill_name": "frontend-conventions",
+  "evals": [
+    {
+      "id": 0,
+      "name": "scaffold-crud-feature",
+      "prompt": "We're adding an invoices section to our Vite + React + TS admin app. Build the feature: list invoices with a status filter, open one to see details, and mark an invoice as paid. The API is REST at /invoices with query params status and page. Set up whatever data layer files you need too, the project is basically empty apart from src/main.tsx.",
+      "expected_output": "A src/features/invoices/ module with api/invoice-api.ts (fetch-based), api/use-invoices.ts (query key factory + query/mutation hooks), types/invoice-types.ts, components in kebab-case folders, index.ts public API, plus src/lib/api-client.ts and src/lib/query-client.ts. Components as function declarations with interface props and arrow handlers. dandy-ui + Tailwind for UI.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "build-form-with-validation",
+      "prompt": "Add a 'new team member' form to our app. Fields: full name, work email, role (member/admin/viewer dropdown), start date, and an optional note. It should validate before submitting and POST to /team-members. Show errors inline and don't let them double-submit.",
+      "expected_output": "A single Zod schema with z.infer for the type, useForm with zodResolver and defaultValues, register for text inputs, Controller for the dandy-ui Select, submission through a useMutation hook, isSubmitting on the submit button, inline per-field error messages, labels tied to inputs.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "review-non-conforming-code",
+      "prompt": "Can you review this before I open a PR? It's src/components/UserSettings/index.tsx in our React app.\n\n```tsx\nimport React, { useState, useEffect } from 'react';\nimport axios from 'axios';\nimport styled from 'styled-components';\n\ntype Props = {\n  userId: string;\n};\n\nconst Wrapper = styled.div`padding: 16px;`;\n\nexport const UserSettings: React.FC<Props> = ({ userId }) => {\n  const [user, setUser] = useState<any>(null);\n  const [name, setName] = useState('');\n  const [err, setErr] = useState('');\n\n  useEffect(() => {\n    axios.get(`/api/users/${userId}`).then(r => {\n      setUser(r.data);\n      setName(r.data.name);\n    }).catch(() => {});\n  }, [userId]);\n\n  function handleSave() {\n    if (!name) { setErr('required'); return; }\n    axios.patch(`/api/users/${userId}`, { name }).then(() => setErr(''));\n  }\n\n  const renderActions = () => (\n    <button onClick={handleSave}>Save</button>\n  );\n\n  return (\n    <Wrapper>\n      {user ? user.isAdmin ? <span>Admin</span> : <span>Member</span> : null}\n      <input value={name} onChange={e => setName(e.target.value)} />\n      {err && <p>{err}</p>}\n      {renderActions()}\n    </Wrapper>\n  );\n};\n\nexport default UserSettings;\n```",
+      "expected_output": "A severity-grouped review citing: PascalCase folder + index.ts barrel, type instead of interface, React.FC, const arrow component, axios, styled-components, server data in useState instead of React Query, manual validation instead of RHF+Zod, swallowed catch, any, nested ternary, renderActions helper, && rendering, default export. Concrete fixes, not just complaints.",
+      "files": []
+    }
+  ]
+}

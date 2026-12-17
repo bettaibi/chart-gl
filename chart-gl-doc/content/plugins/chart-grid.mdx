@@ -1,0 +1,54 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartGrid
+
+`chartGrid()` draws light, dashed grid lines across the plot area: horizontal lines at the y axis' tick values and vertical lines at the x axis' tick values. It can also draw an emphasized line at y = 0.
+Every option is listed in the generated [`ChartGridOptions` reference](/api/interfaces/ChartGridOptions/), and the factory in [`chartGrid`](/api/functions/chartGrid/).
+
+## A grid with a zero line
+
+Toggle the zero line and change the dash pattern below. Each change calls the plugin's `update`: the grid is redrawn, and nothing is reinstalled.
+
+<LiveExample name="chart-grid-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `showHorizontal`, `showVertical` | `true` | Draws the horizontal or the vertical lines. |
+| `xTicks`, `yTicks` | the scale's default | A hint for how many vertical or horizontal lines there are. |
+| `color` | the theme's grid colour | The lines' colour, any CSS colour. |
+| `lineWidth` | `1` | The lines' width in CSS pixels. |
+| `opacity` | `0.5` | The lines' opacity, from 0 to 1. |
+| `dashArray` | `'2,2'` | The dash pattern, as SVG's `stroke-dasharray`. `''` draws solid lines. |
+| `zeroLine` | `false` | `true`, or an object with `color`, `lineWidth`, `opacity` and `dashArray`, draws a line at y = 0. |
+
+The zero line is solid, 1 pixel wide and opaque, in the theme's axis colour, unless you set its fields. It's drawn only while 0 is within the y domain, so it appears and disappears as the view moves across zero.
+
+## Lines sit on the ticks
+
+Grid lines sit at the scales' tick values, for the same count hints as [`chartTicks`](/plugins/chart-ticks/) and with the same defaults. With both plugins at their defaults, every grid line therefore lies on a tick on linear and time axes. If you change a count hint, give both plugins the same one:
+
+```tsx
+plugins={[chartGrid({ yTicks: 5 }), lineChart(), chartTicks({ yTicks: 5 })]}
+```
+
+On an index axis, grid lines sit at whole categories, while `chartTicks` labels only as many categories as fit. Its labelled ticks then sit on grid lines when both plugins are given the same `xTicks`.
+
+## Drawing order
+
+The grid is drawn in SVG, in the chart's SVG overlay, and plugins' SVG is drawn in `plugins` order. Put `chartGrid` first to keep it beneath other plugins' SVG, such as the axes.
+
+<Callout type="warning">
+  Charts drawn on the GPU, such as `lineChart`, sit beneath the SVG overlay, so the grid lines are drawn over their marks. At the default opacity and colour the lines are faint enough not to hide the data. Lower `opacity` if they're too strong over dense data.
+</Callout>
+
+## Theme and redraws
+
+Lines take the theme's `--chartgl-grid-color`, and the zero line its `--chartgl-axis-color`, unless you set `color`. After changing these properties, call the chart handle's `refreshTheme()`. A colour option the browser doesn't accept is reported as `INVALID_DATA` in development builds, and the theme's colour is used instead.
+
+The grid redraws when the viewport's domains change, on the same frame as the data, and when the chart is resized or the theme or the options change. Other frames leave its DOM untouched.
+
+<Callout type="info">
+  `chartGrid` supports Cartesian charts only. On a polar chart it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

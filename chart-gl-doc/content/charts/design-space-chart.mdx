@@ -1,0 +1,143 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Design-space chart
+
+`designSpaceChart()` plots candidate designs as a scatter of 2D coordinates. Each point can be coloured by a metric through a colormap, or by category, and sized by a second metric. Hover a design to identify it, and select a region of designs for follow-up. It stays interactive at up to 10 million points, so you can see where good candidates cluster.
+Every option is listed in the generated [`DesignSpaceChartOptions` reference](/api/interfaces/DesignSpaceChartOptions/), and the factory in [`designSpaceChart`](/api/functions/designSpaceChart/).
+
+<Callout type="warning">
+  **chart-gl doesn't compute the coordinates.** Project or lay out your designs where that belongs, such as a PCA or UMAP of their parameters in Python, in a worker or on a server, and pass the resulting coordinates. The chart only draws them.
+</Callout>
+
+## Colour by a metric
+
+Pass `designSpaceChart()` in `plugins` and the designs as a series in `series`, with a `color` column holding each design's metric. Each point takes the colour of its metric value on the colormap: the lowest value takes the colormap's start, and the highest its end. Add a `size` column, and each point's diameter follows a second metric.
+
+This example draws 20,000 candidate designs in six clusters, coloured by a synthetic efficiency and sized by mass. It adds [chartTooltip](/plugins/chart-tooltip/), [chartLegend](/plugins/chart-legend/), [chartZoom](/plugins/chart-zoom/) and [chartPan](/plugins/chart-pan/). Hover a design to read its ID, which the tooltip's `getPointLabel` looks up by point index, and its two metrics. Change the colormap below: no point data is uploaded again.
+
+<LiveExample name="design-space-chart-metric" />
+
+## Data
+
+Each series is a point cloud holding a columns store. The design-space chart draws every such series, or only the series listed in its `series` option.
+
+| Column | Required | What it holds |
+|---|---|---|
+| `x`, `y` | Yes | Each design's two coordinates, in any order. Unlike the line chart, points don't need ascending `x`. |
+| `color` | No | A metric per design, mapped through the colormap. |
+| `size` | No | A second metric per design, mapped onto a range of point sizes. |
+| `category` | No | A non-negative integer per design, such as its design family, coloured from the theme's palette. |
+
+- **Every column has one value per point.** A column of a different length from `x` is rejected when the series is set, with `INVALID_DATA` naming the series. Other series keep rendering.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing it in. Change data only through the chart's handle. Every batch you append or prepend needs the same columns as the series.
+- **Design IDs and parameters stay in your app.** The chart stores no object per point: look your own metadata up by point index, in the tooltip, in a selection, or anywhere else.
+
+A chart with no series, or a series with no points, shows an empty plot, and hovering it finds nothing. With `auto` axes, the domains span every drawn point. The aspect ratio isn't locked: zooming one axis doesn't zoom the other.
+
+## Colour
+
+`colorBy` decides what colours the points:
+
+| `colorBy` | Colours each series by |
+|---|---|
+| `'auto'` (default) | Its `color` metric if it has one, otherwise its `category` if it has one, otherwise its series colour. |
+| `'metric'` | Its `color` metric. A series without one is drawn in its series colour. |
+| `'category'` | Its `category`. A series without one is drawn in its series colour. |
+| `'series'` | Its series colour, whatever its columns. |
+
+Every colour column a series has is kept on the GPU, so switching `colorBy` uploads no point data.
+
+**Colormap.** Metric colours come from the theme's colormap, `--chartgl-colormap` (viridis by default; see [Theming](/concepts/theming/)), or from the `colormap` option: the name of any [d3-scale-chromatic](https://d3js.org/d3-scale-chromatic) interpolator, such as `'magma'`, `'plasma'` or `'RdYlBu'`. An unknown name falls back to the theme's colormap, and development builds report it through `onError` as `INVALID_DATA`.
+
+**Domain.** `colorDomain` is the range of metric values mapped onto the colormap's two ends.
+
+- `'auto'` (default) spans the lowest to the highest `color` value across the visible series coloured by metric. Appending a design with a new extreme widens it, and every existing point shifts colour on the next frame, without uploading anything again. Trimming points doesn't narrow it; replacing a series, or showing or hiding one, computes it again.
+- A fixed `[min, max]`, such as `[0, 1]`, keeps the same colours however the data changes. Values below `min` take the colormap's start colour, and values above `max` its end colour.
+- When every value is the same, every point takes the colormap's middle colour.
+
+There's no colour bar in this version: [chartLegend](/plugins/chart-legend/) lists series and categories, not a continuous scale. Say what the colours mean next to the chart, as the example does.
+
+## Size
+
+A series with a `size` column draws each point with a diameter mapped linearly from `sizeDomain` onto `sizeRange`. A series without one draws every point `pointSize` pixels across.
+
+| Option | Default | What it sets |
+|---|---|---|
+| `sizeRange` | `[2, 10]` | The diameters, in CSS pixels, of the smallest and largest `size` values. |
+| `sizeDomain` | `'auto'` | The `size` values mapped onto `sizeRange`: `'auto'` spans the visible series' values, and grows with appends as `colorDomain` does; a fixed `[min, max]` clamps values beyond it to the end sizes. |
+| `pointSize` | `3` | Each point's diameter, in CSS pixels, without a `size` column. |
+| `hitRadius` | `6`, or half the largest point if larger | How far from a point's centre, in CSS pixels, the pointer still hovers it. |
+
+Points are drawn at least one device pixel across. Changing any of these uploads nothing.
+
+## Missing values
+
+- A design whose `x` or `y` is `NaN`, `Infinity` or `-Infinity` isn't drawn, and can't be hovered or selected.
+- A design whose `color` value isn't finite isn't drawn, hovered or selected while its series is coloured by metric. Coloured by category or by series, it's drawn.
+- A design whose `size` value isn't finite isn't drawn, hovered or selected.
+- Non-finite values are left out of `auto` domains. Nothing is reported.
+
+## Colour by category
+
+Pass a `category` column, and the category labels in the `categories` option, in category order: the label of category `i` is at index `i`. Category `i` is drawn in colour `i` of the theme's palette, `--chartgl-palette`, and colours repeat from the start when there are more categories than palette colours.
+
+This example's designs belong to six families, and also carry an efficiency. With both columns, `'auto'` would colour by efficiency, so the example passes `colorBy` explicitly. Switch between the two below: both columns are already on the GPU, so nothing is uploaded. Click a family in the legend to hide or show it.
+
+<LiveExample name="design-space-chart-category" />
+
+With `categories`, development builds check that every category of a series coloured by category has a label. A series with a point beyond the labels isn't drawn, and the chart reports `INVALID_DATA` through `onError`, naming the series, never its values. Without `categories`, categories are labelled by their index, `"0"`, `"1"` and so on, and the legend lists each index from 0 to the highest in the data, at most 256.
+
+## Hover and tooltip
+
+The design-space chart implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: the single nearest visible design within `hitRadius` of the pointer, across every series. The hit carries the design's series and index, its `x` and `y`, and its `color`, `size` and `category` values when the series has those columns, so a tooltip can show the metrics. It also carries the colour the point is drawn in, and, coloured by category, the category's label.
+- **Design IDs** come from your app, through the tooltip's [`getPointLabel`](/plugins/chart-tooltip/), called with the series id and the point index. The tooltip's `valueFormat` receives the whole hit, so it can show `hit.values.color` and `hit.values.size`, as the examples do.
+- **No hit** when the pointer is farther than `hitRadius` from every design, so the tooltip hides. Hidden series and hidden categories give no hits.
+
+Hover finds the nearest design through a spatial grid, built for each series the first time it's hovered or selected in, and kept up to date with every change after that. Building it takes a few passes over the points: well under a second at a million points, and a second or two at 10 million, during which the page doesn't respond. It holds up to about 8 bytes per point, plus about 12 more while it's being built.
+
+## Legend
+
+- A series coloured by metric or by series colour is one legend item. Its toggle hides or shows the series.
+- While any series is coloured by category, the legend lists one item per category instead. Toggling one hides or shows that category's designs in every series coloured by category, on the GPU, without uploading data.
+
+## Selection
+
+The design-space chart implements the region-query contract, so [`chartSelect`](/plugins/chart-select/) can select its designs with a box or a lasso. Hold **Alt** (**Option** on a Mac) and drag a box around a cluster below: your app receives the indices of the visible designs inside it through `onSelect`, and looks their metrics up in its own arrays. Press **Escape**, or click the plot, to clear the selection.
+
+<LiveExample name="design-space-chart-select" />
+
+The selection is read through the same spatial grid as hover, and leaves out hidden series, hidden categories, and designs that aren't drawn for missing values. While designs are selected, the others are dimmed by the theme's `--chartgl-dim-opacity`. The highlight is a mask of one byte per point, uploaded when the selection changes; point data isn't uploaded again for it. Points are drawn in store order, so a dimmed point drawn after a selected one can cover it where they overlap.
+
+## Runtime API
+
+`designSpaceChart` has no API of its own on the handle: `handle.plugin('designSpaceChart')` returns `undefined`. Change it at runtime by passing new options, which it applies without uploading data again, and change its designs through the handle:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds designs. Only the new points are uploaded, and an `auto` domain grows to include them. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes designs from the start or end of the store. No data is uploaded. |
+| `handle.series(id).replace(data)` | Replaces the series' designs, which are uploaded whole. |
+| `handle.series(id).setStyle({ color, name, visible })` | Restyles the series. No data is uploaded. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+The handle changes existing series only. To add or remove a series, change the `series` prop: see [React and the handle](/concepts/react-and-the-handle/). See [Streaming data](/guides/streaming-data/) for sliding windows.
+
+## Performance
+
+The [benchmark page](/benchmark/) measures a design-space chart at 10 million points, coloured and sized by metric columns. With a `color` or `size` column, each point takes 16 bytes of GPU memory, and 4 more with both a `color` and a `category` column: about 160 MB at 10 million points, or 200 MB with both. Without either, it takes 8 bytes.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the design-space chart rebuilds its points, colormap and palette from your data and redraws them as before, with the same colours, sizes, hidden categories and selection. You don't need to supply the data again. When the chart unmounts, or the plugin is removed, every texture and program it created is deleted, and its hover index is released.
+
+<Callout type="info">
+  The design-space chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one. A point cloud larger than the GPU can hold is reported as `DATA_TOO_LARGE`, naming the series, and isn't drawn; the page stays responsive.
+</Callout>
+
+## Custom chart types
+
+The design-space chart is built from the same exported building block as the [t-SNE plot](/charts/tsne-plot/): [`createGlPointRenderer`](/api/functions/createGlPointRenderer/). A point set created with `colorColumns: ['color', 'category']` holds both colour columns, and each draw's `colorBy` style picks one, so a custom chart can switch between them without uploading data. See [Custom chart types](/guides/custom-chart-type/).

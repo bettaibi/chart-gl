@@ -1,0 +1,7 @@
+export const Banner = () => <div dangerouslySetInnerHTML={{ __html: '<b>raw</b>' }} />
+
+// expect: no-restricted-syntax
+
+# A page that defines a raw-HTML component in an export block
+
+<Banner />

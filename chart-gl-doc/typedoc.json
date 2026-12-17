@@ -1,0 +1,20 @@
+{
+  "$schema": "https://typedoc-plugin-markdown.org/schema.json",
+  "entryPoints": ["../chart-gl/src/index.ts"],
+  "tsconfig": "../chart-gl/tsconfig.json",
+  "plugin": ["typedoc-plugin-markdown"],
+  "out": "content/api",
+  "cleanOutputDir": true,
+  "readme": "none",
+  "entryFileName": "index",
+  "fileExtension": ".mdx",
+  "sanitizeComments": true,
+  "hidePageHeader": true,
+  "hideBreadcrumbs": true,
+  "useCodeBlocks": true,
+  "disableSources": true,
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "excludeExternals": true,
+  "treatWarningsAsErrors": true
+}

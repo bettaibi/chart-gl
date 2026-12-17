@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: vite-cloudflare-production-hardening
+expected_outcome: |
+  A public/_headers file with an enforcing Content-Security-Policy whose script-src has no unsafe-inline or unsafe-eval and allows only self plus the Google Sign-In origin; connect-src allows the API origin. The inline theme script moves to a file in public/ loaded as a classic script, so the theme still applies before paint. vite.config.ts disables source maps and drops console and debugger with the Vite 8 (rolldownOptions.output.minify) syntax. The VITE_DEBUG window hook is gated by import.meta.env.DEV. The response flags that VITE_OPENAI_API_KEY ships in the public bundle and must move to the backend.
+context:
+  scaffold_script: place-files.sh

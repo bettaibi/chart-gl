@@ -1,0 +1,68 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartSelectZoom
+
+`chartSelectZoom()` lets the end user drag a rectangle over a Cartesian chart and zoom straight to it. By default the gesture is **Ctrl + drag** (**⌘ + drag** on macOS). It complements [`chartZoom`](/plugins/chart-zoom/)'s wheel and pinch zoom with a precise "zoom to this region" gesture.
+Every option is listed in the generated [`ChartSelectZoomOptions` reference](/api/interfaces/ChartSelectZoomOptions/), and the factory in [`chartSelectZoom`](/api/functions/chartSelectZoom/).
+
+## Zooming to a region with panning on
+
+Hold **Ctrl** or **⌘** and drag a rectangle over the chart below. When you release, the view zooms to it. A plain drag still pans, and Ctrl/⌘ + wheel still zooms. Untick **Zoom x** or **Zoom y** to zoom one axis only, and use **Reset view** to call the handle's `viewport.reset()`.
+
+<LiveExample name="chart-select-zoom-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `gesture` | Ctrl or ⌘ + primary-button drag, mouse and pen | The pointer-downs that start a selection: one condition or a list, each with `buttons`, `modifiers` and `pointerTypes`. |
+| `x`, `y` | `true` | Whether a selection zooms each axis. |
+| `cancelOnSecondPointer` | `false` | Whether a second pointer going down cancels the selection under way. |
+| `stroke`, `fill` | the theme's axis colour | The rectangle's outline and fill colours, any CSS colour. |
+| `fillOpacity` | `0.25` | The opacity of the rectangle's fill, from 0 to 1. |
+| `name` | `'chartSelectZoom'` | The name the plugin is installed under. |
+
+## The gesture
+
+- **Starting.** Hold Ctrl or ⌘ and press the primary button inside the plot area. A translucent rectangle follows the pointer. With `x: false` it spans the plot's full width; with `y: false`, its full height.
+- **Past the edges.** The pointer is captured, so you can keep dragging past the plot's edges. The selection then reaches beyond what's currently visible.
+- **Zooming.** On release, each enabled axis zooms to exactly the data range you dragged over. An axis you dragged across by less than 5 pixels is left as it is, so a click or a tiny slip changes nothing.
+- **Cancelling.** Press **Escape** before releasing to abandon the selection: the rectangle goes and the view doesn't change. A `pointercancel`, such as the browser taking the pointer over, does the same. With `cancelOnSecondPointer: true`, so does a second pointer going down, such as a second finger; otherwise it's ignored.
+
+There's no animation: the view changes as soon as you release.
+
+## The viewport has the last word
+
+The plugin never changes a scale. It asks the viewport for the new x and y domains in a single request, so `onViewportChange` fires once per zoom. The viewport applies its constraints: with a minimum x extent of 10, a selection 2 units wide zooms to 10. The zoomed axes become `fixed`, so a streaming chart stops refitting or following. Call `viewport.reset()` on the chart's handle to return to the initial view and modes, as the **Reset view** button above does.
+
+## Combining it with chartPan
+
+Both plugins claim drags through the chart's gesture arbiter, which gives each drag to exactly one plugin. [`chartPan`](/plugins/chart-pan/) takes plain drags and leaves modified ones alone, so with both installed with their defaults:
+
+- a plain drag pans and draws no rectangle;
+- a Ctrl/⌘ + drag draws the rectangle and zooms, and the chart doesn't pan during it.
+
+[`chartRangeSelector`](/plugins/chart-range-selector/)'s Shift + drag and [`chartSelect`](/plugins/chart-select/)'s Alt + drag don't collide either. To spell out the gesture, as the example above does, or to change it:
+
+```tsx
+chartSelectZoom({
+  gesture: [
+    { buttons: [0], modifiers: ['ctrl'], pointerTypes: ['mouse', 'pen'] },
+    { buttons: [0], modifiers: ['meta'], pointerTypes: ['mouse', 'pen'] },
+  ],
+})
+```
+
+A field left out of a condition takes `onGesture`'s default: primary button, no modifier, any pointer type. Pick a gesture no other installed plugin claims: where two overlap, the plugin later in the `plugins` array gets the drag.
+
+### Touch screens
+
+Touch contacts carry no modifier key, so the default gesture can't start from a touch screen. A gesture a finger can start, such as `{ modifiers: [], pointerTypes: ['touch'] }`, takes one-finger drags over the plot area from the browser, so they select instead of scrolling the page. It also overlaps `chartPan`'s one-finger pan: whichever plugin comes later in the `plugins` array gets the finger.
+
+## Theme
+
+The rectangle's outline and fill take the theme's `--chartgl-axis-color`, which defaults to the text colour, at 50% and 25% opacity. It follows the chart handle's `refreshTheme()`, so it adapts to dark mode. `stroke`, `fill` and `fillOpacity` override it for this plugin only. The colours are set as SVG attributes, never through a style string.
+
+<Callout type="info">
+  `chartSelectZoom` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`. Select zoom is a pointer gesture with no keyboard equivalent in this version: keyboard users can set the view through the handle's `viewport`.
+</Callout>

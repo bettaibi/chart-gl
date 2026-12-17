@@ -1,0 +1,7 @@
+import { ChartGL } from 'chart-gl'
+
+# Server component check
+
+This page is part of the docs build, not the documentation. Its content is a Next.js server component that imports `ChartGL` from the package and renders it, so the build fails if importing or server-rendering the component touches a browser API. `scripts/verify-export.js` then checks that the exported HTML holds the chart's host element only (FEAT-009).
+
+<ChartGL accessibleName="Server-rendered chart" style={{ height: 160 }} />

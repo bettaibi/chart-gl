@@ -1,0 +1,140 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Bar chart
+
+`barChart()` draws one bar per category for each series on the GPU. Category names show on the x axis, several series are grouped side by side, and up to a million bars still pan and zoom smoothly.
+Every option is listed in the generated [`BarChartOptions` reference](/api/interfaces/BarChartOptions/), and the factory in [`barChart`](/api/functions/barChart/).
+
+## A minimal bar chart
+
+Pass `barChart({ categories })` in `plugins`, with one label per category, and a series with one value per category. Add [`chartTicks`](/plugins/chart-ticks/) to show the category labels on the x axis, and [`chartTooltip`](/plugins/chart-tooltip/) to read a bar's value on hover. Bars are drawn in the series' `color`, or in the theme's palette colour for its position when it has none.
+
+<LiveExample name="bar-chart-minimal" />
+
+## Categories and data
+
+The chart puts the x axis in `index` mode: category `i` sits at `x = i`, and its band runs from `i - 0.5` to `i + 0.5`. Each bar runs from 0 to its value, so negative values extend below zero.
+
+- **`categories`** gives the labels. With an array, the label of category `i` is at index `i`. Labels may repeat: categories are identified by their index, not their label. Without `categories`, ticks and the tooltip show category indices.
+- **A series' `x` is the category index of each value**, and its first `y` column holds the values. For one value per category, pass `x` as `0, 1, 2, …`. Indices must be whole numbers in strictly ascending order. A series may skip a category, which then has no bar for that series.
+- **With an array of categories, every series needs exactly one value per category.** If a series has a different number of values when its data is set or replaced, or when `categories` changes, it isn't drawn. The chart then reports a `ChartGLError` with code `INVALID_DATA` through `onError`, naming the series. The series is drawn again once the counts agree.
+- **Typed arrays are adopted by reference, not copied.** Several series can share one `x` array at no cost. Don't mutate an array after passing it in: change data only through the chart's handle.
+
+```tsx
+const months = ['Jan', 'Feb', 'Mar', 'Apr'];
+const x = Float64Array.from(months, (_, index) => index); // 0, 1, 2, 3
+
+<ChartGL
+  plugins={[barChart({ categories: months }), chartTicks()]}
+  series={[{ id: 'sales', name: 'Sales', data: { x, y: [12, 15, 9, 18] } }]}
+/>
+```
+
+In development builds, the chart also checks every value. If a series' `x` isn't made of whole, strictly ascending numbers, or its `y` holds `NaN`, `Infinity` or `-Infinity`, the series isn't drawn and the chart reports `INVALID_DATA`, naming the series and the index of the first bad value, never the values or labels. Production builds skip these per-value checks: such data then draws incorrectly, but nothing throws.
+
+With an `auto` x axis, the domain spans every category's band. With an array of categories it does so even before any series is added, so the axis shows its labels on an empty plot. With an `auto` y axis, the domain includes 0 as well as every value.
+
+## Several series: grouped bars
+
+With several series, each category's bars are grouped side by side, in series order. Hover a month to read all three values. Click a legend item to hide a series: the remaining bars regroup to fill the band. Hiding a series, or showing it again, uploads no data.
+
+<LiveExample name="bar-chart-grouped" />
+
+Two options set the spacing. Both are fractions, from 0 up to, but not including, 1:
+
+| Option | What it sets | Default |
+|---|---|---|
+| `categoryPadding` | The part of each category's band left empty between neighbouring categories' groups | `0.2`: a group fills 80% of its band |
+| `barPadding` | The gap between neighbouring bars of a group, as a fraction of one bar's share of the group | `0.1` |
+
+With one visible series, there are no gaps within a group, and each bar fills its band, less the category padding. Changing either option uploads no data.
+
+## Many categories: zoom and pan
+
+Only the bars of categories in view are drawn, so zooming into a few categories among many costs no more than drawing those few. Bars are drawn at least one device pixel wide, so they stay visible when a million are in view.
+
+The tick labels are thinned so they never overlap. Zoomed out, only every 2nd, 5th, 10th, 20th… category is labelled. Zooming in labels more, until every category in view has its label. Add [`chartZoom`](/plugins/chart-zoom/) and [`chartPan`](/plugins/chart-pan/), restricted to the x axis so the bars keep their baseline in view.
+
+The example below has 100,000 categories. Its labels come from a function, so no label is built until it's in view.
+
+<LiveExample name="bar-chart-zoom" />
+
+## Labels from a function
+
+`categories` can also be a function from a category index to its label, returning `undefined` for an index without one:
+
+```tsx
+barChart({ categories: (index) => `Run ${index + 1}` })
+```
+
+The chart calls it only for the categories in view. No count is checked against it, so it suits data whose categories keep arriving, as in [streaming](#streaming). The chart can't tell when the function would return something new: call the handle's `update()` after changing what it returns, as you do after appending data.
+
+`categories` is compared by identity. Passing a new array, or a new function, replaces the labels and checks every series' count again. That costs little and uploads no data.
+
+## Streaming
+
+Stream bars through the chart's handle, as for the [line chart](/charts/line-chart/#streaming). Each appended value is a new category, so its `x` continues after the last one. Only the new bars are uploaded, and trimming either end removes bars without uploading the rest.
+
+```tsx
+const nextCategory = 1_000; // the index after the last category so far
+chart.series('sales').append({ x: [nextCategory, nextCategory + 1], y: [14, 17] });
+chart.series('sales').trimHead(2); // optional: a sliding window of categories
+chart.update();
+```
+
+The count check applies only when a series' data is set or replaced, and when `categories` changes, never to appends and trims. Streamed bars can therefore run ahead of their labels: ticks show the index of a category that has no label yet. For a long-running stream, give `categories` as a function that reads the labels you keep alongside the data. After a trim, categories keep their index, so the labels stay aligned.
+
+## Hover and legend
+
+The bar chart implements the two contracts that the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`** finds the category under the pointer by index arithmetic, without searching, and returns each visible series' bar at that category. Each hit has the value's index in the series, and two values: `x`, the category index, and `y`, the bar's value. Its position is at the centre of the bar's value end, and its distance is 0 when the pointer is inside the bar, otherwise the distance in pixels to the bar. When the pointer is in the gap between two categories' groups, there are no hits and the tooltip hides.
+- **`legendItems`** returns one item per series, with its name, colour and visibility, and a `toggle` that shows or hides it.
+
+The tooltip's header shows the category's label. To read the label from a hit, for example in custom tooltip content, look it up from the hit's `x`:
+
+```tsx
+const label = chart.viewport.indexLabel('x', hit.values.x);
+```
+
+## Combining with other chart types
+
+Other Cartesian chart types can share the chart with a bar chart. They draw on the same `index` x axis, where category `i` is at `x = i`. For example, a `lineChart` over `x = [0, 1, 2, …]` runs through the centres of the bars. Restrict each chart type to its own series with their `series` options, so that each series is drawn once:
+
+```tsx
+plugins={[
+  barChart({ categories: months, series: ['sales'] }),
+  lineChart({ series: ['trend'] }),
+  chartTicks(),
+]}
+```
+
+## Runtime API
+
+`barChart` has no API of its own on the handle: `handle.plugin('barChart')` returns `undefined`. Change it at runtime by passing new options, and change its bars through their series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds bars for new categories at one end. Only the new bars are uploaded. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes bars at one end, without uploading the rest. |
+| `handle.series(id).replace(data)` | Replaces a series' values. Its bars are uploaded whole, and its value count is checked against `categories`. |
+| `handle.series(id).setStyle({ color, name })` | Recolours or renames a series. No data is uploaded. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a series. The other series regroup, and no data is uploaded. |
+| `handle.viewport.indexLabel('x', index)` | The label of category `index`. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the chart rebuilds its GPU resources from the series' data and redraws the same bars. You don't need to supply the data again. When the chart unmounts, every texture and program it created is deleted.
+
+<Callout type="info">
+  The bar chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The bar chart draws with an exported building block, [`createGlRectRenderer`](/api/functions/createGlRectRenderer/). It draws one axis-aligned rectangle per point of an ordered columns store, with one instanced draw call per texture segment, and keeps the rectangles up to date as data streams in. Each rectangle's upper and lower edges come from columns of the store. Its left and right edges come from the point's `x`, an optional width column, and two offsets given at draw time. A custom chart type can draw bars, bins or spans with it without writing WebGL.

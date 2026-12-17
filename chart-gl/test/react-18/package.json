@@ -1,0 +1,10 @@
+{
+  "name": "chart-gl-react-18",
+  "version": "0.0.0",
+  "private": true,
+  "description": "React 18 for chart-gl's React tests (FEAT-009): the vitest react-18 project resolves react and react-dom from here. Its own package, so react-dom 18 gets React 18 as its peer.",
+  "devDependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

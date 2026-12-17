@@ -1,0 +1,68 @@
+# Merge gates for every pull request (FEAT-001 FR 28, Architecture §14).
+# Make typecheck, lint, test, build-lib and build-docs required checks on `main`.
+# Docs preview deployments come from the Vercel GitHub integration, not from this workflow.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # Builds chart-gl first: the docs typecheck against its published declarations.
+      - run: pnpm typecheck
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # ESLint over both projects, then the fixture tests proving each lint gate fails.
+      - run: pnpm lint
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # Vitest unit tests and type tests (expectTypeOf). The React tests run twice, as the `dom`
+      # project on React 19 and the `react-18` project on React 18 (chart-gl/vite.config.ts), so
+      # this job is the React 18 / 19 matrix (FEAT-009).
+      - run: pnpm test
+
+  build-lib:
+    name: build-lib
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # Includes scripts/verify-package-output.js: ESM only, root-only exports, 'use client' kept;
+      # and scripts/verify-tree-shaking.js: each export bundles only its own modules.
+      - run: pnpm build:lib
+
+  build-docs:
+    name: build-docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # Generates the API reference, compiles every page and example, exports the static site.
+      - run: pnpm build:docs

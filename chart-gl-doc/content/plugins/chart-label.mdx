@@ -1,0 +1,39 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartLabel
+
+`chartLabel()` draws axis titles: an x title centred below the x axis, and a y title rotated −90° near the left edge, centred vertically.
+Every option is listed in the generated [`ChartLabelOptions` reference](/api/interfaces/ChartLabelOptions/), and the factory in [`chartLabel`](/api/functions/chartLabel/).
+
+## Titles on a line chart
+
+<LiveExample name="chart-label-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `xTitle`, `yTitle` | the chart type's | The titles. Without one, the axis takes the title the chart type supplies, if any, such as the [PCA chart's](/charts/pca-visualization/) "PC1 (42.3%)". An empty string draws no title on that axis. |
+| `fontSize` | `12` | The titles' font size in CSS pixels. Titles are bold. |
+| `xOffset` | `-25` | A negative value puts the x title that far below the x axis. A positive value puts its baseline that far above it. |
+| `yOffset` | `15` | The y title's baseline, in CSS pixels from the chart's left edge. |
+
+Titles are rendered as text, never as HTML.
+
+## Make room for the titles
+
+The titles sit in the chart's `padding`, which `chartLabel` doesn't grow. The default padding (bottom 20, left 45) fits the tick labels only, so with the default offsets, titles drawn there are clipped. Give the chart more room, as the example does:
+
+```tsx
+<ChartGL padding={{ bottom: 45, left: 60 }} plugins={[lineChart(), chartTicks(), chartLabel({ xTitle: 'Step', yTitle: 'Loss' })]} />
+```
+
+Both titles are centred on the whole chart, including its padding, not on the plot area.
+
+## Theme and redraws
+
+Titles take the theme's `--chartgl-text-color` and `--chartgl-font-family`, and follow `refreshTheme()`. They move when the chart is resized, and change when their options or the chart type's titles do. Zooming, panning and hovering never touch them.
+
+<Callout type="info">
+  `chartLabel` supports Cartesian charts only. On a polar chart it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

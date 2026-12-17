@@ -1,0 +1,106 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# t-SNE plot
+
+`tsnePlot()` draws a 2D embedding, such as t-SNE or UMAP output, as one point per sample, coloured by category. It stays interactive at up to 10 million points: zoom and pan, hover a point to read its category and your own label for it, and hide categories from the legend.
+Every option is listed in the generated [`TsnePlotOptions` reference](/api/interfaces/TsnePlotOptions/), and the factory in [`tsnePlot`](/api/functions/tsnePlot/).
+
+<Callout type="warning">
+  **chart-gl doesn't compute t-SNE.** Run the embedding where it belongs, in Python with scikit-learn or openTSNE, in a worker, or on a server, and pass the resulting coordinates. The chart only draws them.
+</Callout>
+
+## Ten classes
+
+Pass `tsnePlot()` in `plugins` and the embedding as a series in `series`, with a `category` column holding each point's class index. Category labels go in the `categories` option, in category order: the label of category `i` is at index `i`.
+
+This example draws 20,000 points in ten classes. It adds [chartTooltip](/plugins/chart-tooltip/), [chartLegend](/plugins/chart-legend/), [chartZoom](/plugins/chart-zoom/) and [chartPan](/plugins/chart-pan/). Hover a point to read its class and its image number, which the tooltip's `getPointLabel` looks up by point index. Click a legend item to hide or show a class. Drag the slider to change the point size.
+
+<LiveExample name="tsne-plot-clusters" />
+
+## Data
+
+Each series is a point cloud holding a columns store. The t-SNE plot draws every such series, or only the series listed in its `series` option.
+
+- **`x` and `y` are the embedding's two coordinates**, in any order. Unlike the line chart, points don't need ascending `x`.
+- **`category` is optional:** one non-negative integer per point, such as its class or cluster index. Points with a category are drawn in that category's colour. A series without a category column is drawn in its series colour.
+- **Every column has one value per point.** A column of a different length from `x` is rejected when the series is set, with `INVALID_DATA` naming the series.
+- **Category labels must cover the categories.** With `categories`, development builds check that every point's category has a label. A series with a point beyond the labels, such as category 12 with ten labels, isn't drawn. The chart reports `INVALID_DATA` through `onError`, naming the series, never its values. Production builds skip the check.
+- **Non-finite coordinates aren't drawn.** A point whose `x` or `y` is `NaN`, `Infinity` or `-Infinity` isn't drawn and can't be hovered. No error is reported.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing it in. Change data only through the chart's handle. For a series with categories, every batch you append or prepend needs a `category` column too.
+
+A chart with no series, or a series with no points, shows an empty plot. With `auto` axes, the domains span every drawn point. The aspect ratio isn't locked: zooming one axis doesn't zoom the other.
+
+## Colours and categories
+
+Category `i` is drawn in colour `i` of the theme's palette, `--chartgl-palette`. With more categories than palette colours, the colours repeat from the start: with ten colours, category 10 has category 0's colour. To tell more categories apart, set a longer palette on the chart: see [Theming](/concepts/theming/).
+
+Without `categories`, categories are labelled by their index, `"0"`, `"1"` and so on, in the legend and the tooltip. The legend then lists each index from 0 to the highest in the data, at most 256.
+
+The colours are looked up on the GPU, from a small palette texture. Hiding a category, changing the theme, or changing the point size never uploads point data again.
+
+## Point size and hit radius
+
+| Option | Default | What it sets |
+|---|---|---|
+| `pointSize` | `3` | Each point's diameter in CSS pixels, the same at any pixel ratio. Small enough that a million points still show the clusters' shape. |
+| `hitRadius` | `6`, or half of `pointSize` if larger | How far from a point's centre, in CSS pixels, the pointer still hovers it. |
+
+```tsx
+tsnePlot({ categories: labels, pointSize: 2, hitRadius: 8 })
+```
+
+## Axis ticks
+
+Embedding coordinates have no meaning, so a t-SNE plot shows no axis ticks by default: simply don't install [chartTicks](/plugins/chart-ticks/). The examples on this page don't. If you want ticks, add `chartTicks()` as for any chart.
+
+## Hover and legend
+
+The t-SNE plot implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: the single nearest visible point within `hitRadius` of the pointer, across every series. It gives the point's series and index, its `x`, `y` and `category` values, its position and its distance from the pointer in pixels. A point with a category also carries the category's label and colour, which the tooltip shows in place of the series name. Add your own per-point label, such as a file name, with the tooltip's [`getPointLabel`](/plugins/chart-tooltip/), looked up by point index.
+- **No hit** when the pointer is farther than `hitRadius` from every point, so the tooltip hides. Hidden series and hidden categories give no hits.
+- **`legendItems`**: one item per category, with its label, palette colour and visibility. Its `toggle` hides or shows that category's points in every series. A series without a category column is listed as itself, and its toggle hides the series.
+
+Hover finds the nearest point through a spatial grid, built for each series the first time it's hovered and kept up to date with every change after that, so hover never answers from old data. Building it takes a few passes over the points: well under a second at a million points, and a second or two at 10 million, during which the page doesn't respond. It holds up to about 8 bytes per point, plus about 12 more while it's being built.
+
+## Selection
+
+The t-SNE plot implements the optional region-query contract, so [`chartSelect`](/plugins/chart-select/) can select its points with a box or a lasso. It answers from the same spatial grid as hover, reading only the grid cells a small region overlaps, or in one pass over the points when a region covers much of the data, and leaves out hidden series and hidden categories. Selecting builds the grid if hover hasn't yet. While points are selected, it dims the others by the theme's `--chartgl-dim-opacity`. The highlight is a mask of one byte per point, uploaded when the selection changes; point positions and categories aren't uploaded again for it.
+
+Points are drawn in store order, so a dimmed point drawn after a selected one can cover it where they overlap.
+
+## A million points
+
+One million points in ten clusters. Zoom into a cluster and hover: hover stays fast in the densest region. Start streaming to replace 2,000 points per frame: each append uploads only the new points, and new points can be hovered on the next frame.
+
+<LiveExample name="tsne-plot-million" />
+
+The [benchmark page](/benchmark/) measures the same plot at 10 million points.
+
+## Runtime API
+
+`tsnePlot` has no API of its own on the handle: `handle.plugin('tsnePlot')` returns `undefined`. Change it at runtime by passing new options, which it applies without uploading data again, and change its points through the handle:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds points. Only the new points are uploaded. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes points from the start or end of the store. No data is uploaded. |
+| `handle.series(id).replace(data)` | Replaces the series' points, which are uploaded whole. |
+| `handle.series(id).setStyle({ color, name, visible })` | Restyles the series. No data is uploaded. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+The handle changes existing series only. To add or remove a series, change the `series` prop: see [React and the handle](/concepts/react-and-the-handle/). See [Streaming data](/guides/streaming-data/) for sliding windows.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the t-SNE plot rebuilds its points and palette from your data and redraws them as before, with the same categories hidden. You don't need to supply the data again. When the chart unmounts, every texture and program it created is deleted, and its hover index is released.
+
+<Callout type="info">
+  The t-SNE plot needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one. A point cloud larger than the GPU can hold is reported as `DATA_TOO_LARGE`, naming the series, and isn't drawn; the page stays responsive.
+</Callout>
+
+## Custom chart types
+
+The t-SNE plot is built from an exported building block: [`createGlPointRenderer`](/api/functions/createGlPointRenderer/) draws one disc per point of a columns store, coloured by one colour, by category through a palette, or by a value through a colormap, and sized by one size or a size column. Use it to build other scatter-style charts. See [Custom chart types](/guides/custom-chart-type/).

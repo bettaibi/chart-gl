@@ -1,0 +1,133 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Radar chart
+
+`radarChart()` compares several series across the same dimensions, such as training runs across evaluation metrics. Each dimension is a spoke, and each series is a filled polygon joining its values on the spokes, so the series' profiles can be compared at a glance. Hover a vertex to read its value, and use the legend to hide series.
+Every option is listed in the generated [`RadarChartOptions` reference](/api/interfaces/RadarChartOptions/), and the factory in [`radarChart`](/api/functions/radarChart/).
+
+A radar draws a few polygons, so it draws them in SVG rather than on the GPU. A chart whose plugins are `radarChart`, `chartTooltip` and `chartLegend` creates no canvas and no WebGL context, so it doesn't count against the browser's limit on live WebGL contexts and works where WebGL2 isn't available.
+
+## Comparing runs across metrics
+
+Pass `radarChart()` in `plugins`, and one series per run whose data is a records store of `{ label, value }` items, one per metric. Add [`chartTooltip`](/plugins/chart-tooltip/) to read a vertex on hover, and [`chartLegend`](/plugins/chart-legend/) to list the runs. Click a legend item, or focus it and press Enter or Space, to hide or show its run.
+
+The scores here run from 0 to 1, so the example fixes the scale's maximum at 1 with the `max` option, and formats the ring labels and the tooltip as percentages.
+
+<LiveExample name="radar-chart-runs" />
+
+## Data
+
+Each series holds a records store, created with [`createRecordsStore`](/api/functions/createRecordsStore/), with one `{ label, value }` record per dimension:
+
+```tsx
+import { ChartGL, chartLegend, chartTooltip, createRecordsStore, radarChart } from 'chart-gl';
+
+const runA = createRecordsStore([
+  { label: 'Accuracy', value: 0.82 },
+  { label: 'Recall', value: 0.74 },
+  { label: 'Speed', value: 0.92 },
+]);
+const runB = createRecordsStore([
+  { label: 'Speed', value: 0.88 }, // matched by label, so the order doesn't matter
+  { label: 'Accuracy', value: 0.86 },
+  { label: 'Recall', value: 0.83 },
+]);
+
+<ChartGL
+  plugins={[radarChart({ max: 1 }), chartTooltip(), chartLegend()]}
+  series={[
+    { id: 'a', name: 'Run A', data: runA },
+    { id: 'b', name: 'Run B', data: runB },
+  ]}
+/>
+```
+
+- **The first series gives the dimensions:** their labels and their order. Spokes start at 12 o'clock and go clockwise, evenly spaced. The first series gives the dimensions even while it's hidden, so hiding it doesn't move the spokes.
+- **Other series are matched by label,** whatever their own order. When a label repeats, the second record with that label matches the second dimension with it, and so on. A record whose label the first series doesn't have is ignored.
+- **A missing dimension, a negative value, `NaN` and `Infinity` are drawn at 0,** at the centre. That vertex can't be hovered, and no error is reported. A value of 0 is a real value: its vertex is at the centre too, and it can be hovered.
+- **With one or two dimensions,** a polygon is a dot on the top spoke or a line through the centre, and the rings are circles. Nothing is reported.
+- **Nothing is drawn** when there are no series, or when the first series has no records. When every series is hidden, the spokes, rings and labels are still drawn, without polygons.
+- **The store copies your records,** so changing your array afterwards changes nothing. Replace the records instead, as in [Replacing the records](#replacing-the-records).
+
+Dimension labels, series names and ring labels are drawn as text, never as HTML.
+
+## The radial scale
+
+One scale is shared by every dimension. It runs from 0 at the centre to the largest value across the visible series, on the outermost ring, so a vertex at the maximum lies on that ring. When no visible value is above 0, as when every value is 0, the maximum is 1.
+
+| Option | What it sets | Default |
+|---|---|---|
+| `max` | A fixed maximum, which the scale keeps whatever the data and whichever series are hidden. Larger values are drawn on the outermost ring, and keep their value on hover | The largest visible value |
+| `ringCount` | About how many rings to draw. Rings sit at round values of the scale, as d3's `ticks` picks them, plus one on the maximum | `5` |
+| `ringShape` | `'polygon'` joins the spokes with straight lines, `'circle'` draws circles | `'polygon'` |
+| `ringLabels` | Whether each ring's value is shown, along the top spoke | `true` |
+| `ringLabelFormat` | A function from a ring's value to its label, such as ``(value) => `${value}%` `` | The value in the browser's locale format |
+| `fillOpacity` | The polygons' fill opacity, from 0 to 1 | The theme's `--chartgl-fill-opacity`, 0.4 by default |
+| `hitRadius` | How far from a vertex, in pixels, the pointer still hovers it | `12` |
+
+Per-dimension scales, where each spoke has its own range, aren't offered: put values on a common scale, such as a 0 to 1 score, before passing them. When ring labels are close together, the ones that would overlap are left out; the outermost ring's always shows.
+
+The scale is the chart's polar radius axis. The radar sets its extent, and `onViewportChange` and `handle.viewport.state.radius.domain` report it, as the next example shows. A `viewport={{ radius: { domain: [0, 50] } }}` prop or a viewport request fixes the domain over the radar's own; values outside it are drawn at the centre or on the outermost ring.
+
+## Legend and rescaling
+
+`legendItems` returns one item per series, with its name and colour. Toggling an item hides or shows the series: your records never change. Without a fixed maximum, the scale then follows the series still shown. Hide **Large** below, and the rings rescale to **Medium**'s best score. Tick **Fix the maximum at 100** and they stay put.
+
+<LiveExample name="radar-chart-legend" />
+
+## Size and colour
+
+The radar is centred in the plot area. Its radius is the largest that keeps every dimension label inside the plot area, up to half its smaller side. It stays circular when the chart is resized, and refits on every resize. A radar never shrinks below a quarter of that radius, so labels too long to fit beside it overflow the plot area; labels aren't shortened. With dozens of dimensions, labels may overlap.
+
+Polygons take their series' colour: the theme's categorical palette, `--chartgl-palette`, in series order, unless the series sets its own `color`. Each is outlined in that colour and filled at the fill opacity. Spokes and rings take `--chartgl-grid-color`, and labels `--chartgl-text-color`, `--chartgl-font-family` and `--chartgl-font-size`. Everything follows the theme when you call `refreshTheme()` on the handle. See [Theming](/concepts/theming/).
+
+## Hover
+
+**`hitTest`** returns the vertex nearest the pointer within `hitRadius`, across every visible series. When two vertices are equally near, the series drawn on top wins. A hit has:
+
+- `index`: the record's position in that series' store;
+- `values`: `{ value, dimension }`, the record's value and the dimension's position among the spokes, from 0 at the top;
+- `label`: the series' name and the dimension, such as "Run B · Recall", which the tooltip shows with the value and the series' colour;
+- `position` at the vertex.
+
+The pointer farther than `hitRadius` from every vertex finds nothing. There's no keyboard navigation between vertices.
+
+## Replacing the records
+
+The chart has no data controls of its own: your app chooses what to show and passes the records. Each of these matches the series to the dimensions again and redraws on the next frame, without remounting the chart:
+
+- **Pass a new records store in the `series` prop.**
+- **Call `handle.series(id).replace(store)`** with a new records store, outside React.
+- **Call the store's own `replace(records)`**, then `handle.update()`.
+
+## Polar charts and other plugins
+
+A radar chart is polar: it has an angle around a centre and a radius from it, not an x and a y axis (see [Coordinates](/concepts/coordinates/)). This changes which plugins it can have:
+
+- **Cartesian plugins don't apply.** `chartZoom`, `chartPan`, `chartTicks`, `chartGrid`, `chartLabel` and `chartSelect` work on x and y, so they're rejected on a radar chart with code `UNSUPPORTED_COORDINATES`. Development builds throw; production builds skip the plugin, draw the radar, and report the error through `onError`. The radar draws its own spokes, rings and labels in their place.
+- **A radar takes no other chart type.** A polar chart has exactly one chart-type plugin, so adding `pieChart`, `lineChart` or a second `radarChart` is rejected with code `COORDINATE_CONFLICT`.
+- **`chartTooltip` and `chartLegend` work as on any chart.** Polar charts have no tooltip header.
+
+There's no zoom or pan on a radar chart.
+
+## Runtime API
+
+`radarChart` has no API of its own on the handle: `handle.plugin('radarChart')` returns `undefined`. Change it at runtime by passing new options, as the legend example does, and change its records through the series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).replace(store)` | Replaces a series' records. The radar is drawn again on the next frame. |
+| `store.replace(records)`, then `handle.update()` | Replaces a store's records in place. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a series, as its legend item does. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+<Callout type="info">
+  When the plugin is removed, or the chart unmounts, every element and listener the radar created is removed with it.
+</Callout>
+
+## Custom chart types
+
+The radar draws with an exported building block, [`createSvgRadialRenderer`](/api/functions/createSvgRadialRenderer/). It draws a radial grid of spokes and rings, the spokes' labels, the rings' value labels and closed polygons through a value per spoke, in SVG, in the group your plugin gets from the chart. It fits the radius so the labels stay inside the bounds you give it, and returns the centre and radius it used, so your `hitTest` can place vertices. It sets colours through CSSOM and text as text, and never creates a WebGL context or a canvas. Positions along a spoke are fractions of the radius, so map your values with a d3 scale whose range is `[0, 1]`. Angles are in radians, clockwise from 12 o'clock.

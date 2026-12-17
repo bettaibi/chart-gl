@@ -1,0 +1,29 @@
+{
+  "name": "chart-gl-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.22.0",
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=10 <11"
+  },
+  "scripts": {
+    "dev": "pnpm --filter chart-gl build && pnpm --parallel --filter chart-gl --filter chart-gl-doc dev",
+    "build": "pnpm --recursive build",
+    "build:lib": "pnpm --filter chart-gl build",
+    "build:docs": "pnpm --filter chart-gl build && pnpm --filter chart-gl-doc build",
+    "typecheck": "pnpm --filter chart-gl build && pnpm --recursive typecheck",
+    "lint": "eslint . && node --test lint/tests/lint-rules.test.js",
+    "test": "pnpm --filter chart-gl test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-import-resolver-typescript": "^4.4.6",
+    "eslint-plugin-boundaries": "^7.4.5",
+    "eslint-plugin-check-file": "^3.3.2",
+    "globals": "^17.15.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: catalog-design-second-database
+expected_outcome: |
+  design.md rejects the queue-based sync and presents two equally weighted designs for
+  the user to choose from: the catalog in Postgres with HTTP caching, or the catalog
+  owned by D1 with course_id as a validated logical reference. Either way it snapshots
+  price on the subscription, defines the course lifecycle, and for the D1 option
+  explains the non-atomic cross-database flow.

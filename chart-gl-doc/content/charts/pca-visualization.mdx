@@ -1,0 +1,102 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# PCA visualization
+
+`pcaVisualization()` plots principal-component scores as one point per sample, on axes kept to the same scale so distances read the same in every direction. When you pass explained-variance ratios, the axis titles say how much variance each axis explains, such as "PC1 (42.3%)". Loading vectors can be drawn over the points as a biplot: one labelled arrow per original variable.
+Every option is listed in the generated [`PcaVisualizationOptions` reference](/api/interfaces/PcaVisualizationOptions/), and the factory in [`pcaVisualization`](/api/functions/pcaVisualization/).
+
+<Callout type="warning">
+  **chart-gl doesn't compute PCA.** Run it where it belongs, in Python with scikit-learn, in a worker, or on a server, and pass the scores, the explained-variance ratios and the loadings. The chart only draws them.
+</Callout>
+
+## Scores, titles and a biplot
+
+This example generates 3,000 cells of three types, each with five correlated measurements, and runs a PCA on them in the example's own code. The chart gets the scores of two components, their explained-variance ratios and the five loading vectors. It adds [chartTicks](/plugins/chart-ticks/), [chartLabel](/plugins/chart-label/) for the titles, [chartTooltip](/plugins/chart-tooltip/), [chartLegend](/plugins/chart-legend/), [chartZoom](/plugins/chart-zoom/) and [chartPan](/plugins/chart-pan/).
+
+Zoom and pan: the arrows move with the points. Hover a point to read its type and scores. Switch to PC2 and PC3 to see the titles follow, or hide the arrows.
+
+<LiveExample name="pca-visualization-biplot" />
+
+## Data
+
+Each series is a point cloud holding a columns store. The PCA chart draws every such series, or only the series listed in its `series` option.
+
+- **`x` and `y` are the scores of the two components you show**, in any order. Unlike the line chart, points don't need ascending `x`.
+- **`category` is optional:** one non-negative integer per point, such as its class. Points with a category are drawn in that category's palette colour. A series without a category column is drawn in its series colour. Category labels go in the `categories` option, in category order.
+- **Every column has one value per point.** A column of a different length from `x` is rejected when the series is set, with `INVALID_DATA` naming the series.
+- **Non-finite scores aren't drawn.** A point whose `x` or `y` is `NaN`, `Infinity` or `-Infinity` isn't drawn and can't be hovered.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing them in.
+
+A chart with no series, or a series with no points, shows an empty plot, and hovering it shows nothing.
+
+## Axes on the same scale
+
+While the PCA chart is installed, it locks the viewport's aspect ratio: one score unit covers as many pixels on x as on y. A cluster that is round in score space is drawn round, whatever the chart's shape. The lock holds through resizes, zooming, panning and handle calls, because the viewport itself enforces it.
+
+- When a view would stretch one axis, the viewport keeps the axis showing more score units per pixel and widens the other around its centre. Zooming both axes together, as `chartZoom()` does by default, behaves as you'd expect. Zooming in on one axis only, such as with `chartZoom({ y: false })`, doesn't zoom: the view keeps its scale and may shift a little towards the pointer. Zooming out on one axis widens both.
+- The lock applies to the whole chart, including any other chart type you install beside the PCA chart, since they share one viewport.
+- Removing the PCA chart releases the lock. Setting `viewport={{ aspectLock: false }}` on the chart overrides it, but then distances no longer read correctly.
+
+## Explained-variance titles
+
+Pass the ratios of the two components you show, between 0 and 1, and install [chartLabel](/plugins/chart-label/), which draws them:
+
+```tsx
+pcaVisualization({ explainedVariance: [0.423, 0.181] }) // "PC1 (42.3%)" and "PC2 (18.1%)"
+pcaVisualization({ explainedVariance: [0.181, 0.094], components: [2, 3] }) // "PC2 (18.1%)" and "PC3 (9.4%)"
+```
+
+| Option | Default | What it sets |
+|---|---|---|
+| `explainedVariance` | none | The x and y components' ratios. Without them, the chart supplies no titles. A ratio outside 0 to 1 is shown as given, with a development warning. |
+| `components` | `[1, 2]` | The component numbers in the titles. They only label the axes: the scores you pass are what's drawn. |
+| `formatTitle` | `PC<n> (<p>%)`, one decimal place | `(component, ratio, axis) => string`, to write the titles yourself. |
+
+The PCA chart supplies the titles to `chartLabel`; it doesn't draw text itself. A title you give `chartLabel` wins: `chartLabel({ xTitle: 'Size' })` replaces the x title only, and `chartLabel({ yTitle: '' })` hides the y title. Give the chart room for the titles with `padding`, as on the [chartLabel page](/plugins/chart-label/). Titles are rendered as text, never as HTML.
+
+## Biplot
+
+Each loading vector is `{ label, x, y }`: the variable's name and its loadings on the x and y components. It's drawn as an arrow from the data origin `(0, 0)` to its loading times a scale, with the label at the tip.
+
+```tsx
+pcaVisualization({
+  loadings: [
+    { label: 'area', x: 0.52, y: 0.21 },
+    { label: 'roundness', x: -0.18, y: 0.66 },
+  ],
+})
+```
+
+| Option | Default | What it sets |
+|---|---|---|
+| `loadings` | none | The vectors. A vector whose `x` or `y` isn't finite isn't drawn, and development builds warn, naming its position in the list, not its label. |
+| `showLoadings` | `true` | Whether the arrows are drawn. |
+| `loadingScale` | `'auto'` | What loadings are multiplied by. `'auto'` makes the longest arrow reach 80% of the largest absolute score on either axis, across the chart's data. A number scales every loading by it. |
+
+Loadings and scores are on different scales, so the arrows are scaled to sit among the points: read their directions and relative lengths, not their absolute length. With `'auto'` and no data, no arrows are drawn.
+
+The arrows are SVG, meant for tens of variables. They're drawn in the theme's `--chartgl-axis-color`, with labels in `--chartgl-text-color`, `--chartgl-font-size` and `--chartgl-font-family`. They move with zoom and pan, and are clipped to the plot area: when the origin is out of view, the arrows still start there. Arrows aren't hovered or selected.
+
+## Hover, selection and legend
+
+The PCA chart draws, hovers, selects and lists its points as the [t-SNE plot](/charts/tsne-plot/) does:
+
+- **`hitTest`**: the single nearest visible point within `hitRadius` (default 6 CSS pixels) of the pointer, with its series, index, `x` and `y` scores and `category`. A point with a category carries the category's label and colour. Add your own per-point label with the tooltip's [`getPointLabel`](/plugins/chart-tooltip/).
+- **`hitTestRegion`**: [chartSelect](/plugins/chart-select/) selects the visible points inside a box or a lasso, and the chart dims the others.
+- **`legendItems`**: one item per category, or per series without a category column. Toggling one hides those points without uploading data again.
+
+Point size is `pointSize`, 3 CSS pixels by default.
+
+## What's uploaded when
+
+Hiding the arrows, changing their scale or their loadings, changing the titles, hiding a category or a series, and changing the theme never upload point data. Appending points uploads only the new ones. Replacing a series, as the example does when you switch components, uploads that series only.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the PCA chart rebuilds its points from your data and redraws them as before. The arrows are SVG, so they stay on screen while the context is lost. When the chart unmounts, or you remove the plugin, every texture, program, SVG node and title it created is removed, and the aspect lock is released.
+
+<Callout type="info">
+  The PCA chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one. It supports Cartesian charts only: installing it beside a polar chart type reports `COORDINATE_CONFLICT`.
+</Callout>

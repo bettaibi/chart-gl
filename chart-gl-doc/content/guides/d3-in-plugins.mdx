@@ -1,0 +1,93 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Using D3 inside plugins
+
+D3 is how chart-gl draws its own axes, and it's the natural tool for anything you draw in SVG over a chart. A plugin's `ctx.svgGroup` is an ordinary SVG group: select it with d3-selection and draw into it with any D3 module. The viewport's scales are d3-scale scales, so D3's generators and axes take them as they are.
+
+The example adds two plugins to a line chart of a year of temperatures:
+
+- `fahrenheitAxis` draws a second y axis in °F on the right, with **d3-axis**;
+- `trendAnnotation` draws a smoothed 30-day moving average with d3-shape's `line()` and `curveMonotoneX`, and marks the hottest day with a `symbolStar` and a note, with **d3-shape**.
+
+Zoom and pan: both follow the view.
+
+<LiveExample name="guide-d3" />
+
+## Setting up
+
+Install the D3 modules you use, such as `d3-selection`, `d3-axis` and `d3-shape`, and their `@types` packages if you use TypeScript. Import the modules, not the whole `d3` bundle, so only what you use ships.
+
+The plugin pattern is the one from [Writing a custom plugin](/guides/custom-plugin/): select `ctx.svgGroup` once in `install`, and redraw in the frame when the view, the size or the theme changed. Both plugins share that through a small helper:
+
+```ts
+function redrawOnChange(ctx: PluginContext, draw: () => void) {
+  let isDirty = true
+  const markDirty = () => {
+    isDirty = true
+  }
+  ctx.on('viewport', markDirty)
+  ctx.on('resize', markDirty)
+  ctx.on('theme', markDirty)
+  ctx.on('frame', () => {
+    if (!isDirty) return
+    isDirty = false
+    draw()
+  })
+  ctx.requestUpdate()
+}
+```
+
+## A second axis with d3-axis
+
+The viewport's scales map data to pixels in the plot area. To show the same y range in another unit, copy the y scale and give the copy a converted domain. The pixel range stays the same, so the ticks line up with the chart:
+
+```ts
+const [bottom, top] = scales.y.domain()
+const fahrenheit = scales.y.copy().domain([toFahrenheit(bottom), toFahrenheit(top)])
+axisGroup
+  .attr('transform', `translate(${left + width}, 0)`)
+  .style('color', ctx.theme.axisColor)
+  .call(axisRight(fahrenheit).ticks(6).tickFormat((value) => `${value}°F`))
+```
+
+**Never change the viewport's scales themselves.** They're read-only: calling `domain(...)` or `nice()` on one throws `SCALE_DOMAIN_MUTATED` in development builds. Copy, or send the viewport a request to change the view.
+
+d3-axis draws in `currentColor`, so setting `color` on the group from `ctx.theme.axisColor` matches the chart's own axes, in light and dark themes. The chart's `padding` makes room for the axis: the example sets `padding={{ right: 55 }}`.
+
+## Curves and symbols with d3-shape
+
+`line()` builds an SVG path from points. Give it accessors that run through the viewport's scales, so the path is in pixels:
+
+```ts
+const curve = line<number>()
+  .x((index) => scales.x(x[index]))
+  .y((index) => scales.y(average[index]))
+  .curve(curveMonotoneX)
+path.attr('d', curve(visible))
+```
+
+The SVG layer covers the whole chart, axes included, and isn't clipped to the plot area. The example draws only the points in view, so the curve stops at the plot's edges. It also draws far fewer points than the line chart does: SVG suits annotations and summaries, and the GPU suits the data itself. A path through a million points is slow to build and slow to render; a 365-point one is not.
+
+`symbol(symbolStar, 120)()` returns a path for a star of 120 square pixels, placed with a `transform`.
+
+## Text is text
+
+The note next to the star comes from data, and in a real app it might come from a user. Whatever it holds goes into the DOM as characters:
+
+```ts
+note.text(NOTE) // never .html(NOTE)
+```
+
+The example's note is `'<img src=x onerror=alert(1)> <b>Hottest</b> day'`, and you can see it on the chart as written: the tags are shown, not run.
+
+<Callout type="warning">
+  Never use d3-selection's `.html()`, `innerHTML`, or `insertAdjacentHTML` for anything that comes from data or users. On a page with a strict Content Security Policy, an injected inline script won't run, but injected markup can still change what the page shows. Text can't.
+</Callout>
+
+## What D3 shouldn't do here
+
+- **Don't add your own event listeners for zoom and pan.** `d3-zoom` and `d3-drag` would fight the chart's own gestures. Use the built-in `chartZoom` and `chartPan`, or the context's gesture API for your own interactions.
+- **Don't run transitions on the viewport.** The view changes through viewport requests, which the chart applies once per frame. A D3 transition on an element you drew is fine.
+- **Don't draw outside your group.** Everything in `ctx.svgGroup` is removed with your plugin. Anything you add elsewhere, you must remove yourself.

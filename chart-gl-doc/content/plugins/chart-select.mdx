@@ -1,0 +1,165 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartSelect
+
+`chartSelect()` lets the end user select points by dragging a box or drawing a lasso over a point chart, such as the [t-SNE plot](/charts/tsne-plot/) or the [design-space chart](/charts/design-space-chart/). The points inside stay bright, the others are dimmed, and your app receives the selection as point indices through `onSelect`.
+Every option is listed in the generated [`ChartSelectOptions` reference](/api/interfaces/ChartSelectOptions/), the runtime API in [`ChartSelectApi`](/api/interfaces/ChartSelectApi/), and the factory in [`chartSelect`](/api/functions/chartSelect/).
+
+## Selecting from a million points
+
+Hold **Alt** (**Option** on a Mac) and drag over the plot. When you release, the points in the box are selected and the count below updates. Press **Escape**, or click the plot, to clear the selection. A plain drag still pans, and Ctrl/⌘ + wheel still zooms.
+
+<LiveExample name="chart-select-million" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `shape` | `'box'` | The shape a drag draws: `'box'`, an axis-aligned rectangle, or `'lasso'`, a free-form loop. |
+| `gesture` | `{ buttons: [0], modifiers: ['alt'] }` | The pointer buttons and modifier keys that start a selection. The modifiers must match exactly. |
+| `dimOpacity` | The theme's `--chartgl-dim-opacity`, `0.15` | How much the points outside the selection are dimmed, from 0, hidden, to 1, not dimmed. |
+| `name` | `'chartSelect'` | The name the plugin is installed under, for `handle.plugin(name)`. |
+
+## The gesture
+
+- **Starting.** By default a selection starts on Alt + primary-button drag. That leaves plain drags to [`chartPan`](/plugins/chart-pan/) and Shift + drag to a range selector. Change it with the `gesture` option, for example `chartSelect({ gesture: { buttons: [0], modifiers: ['shift'] } })`.
+- **During.** The cursor is a crosshair and the outline follows the pointer. Nothing is selected until you release the button, so a large drag stays smooth however many points the chart holds.
+- **Releasing.** The visible points inside the shape are selected: points of hidden series and hidden categories are left out. The shape is clipped to the plot area. A region with no visible point gives an empty selection, which dims nothing.
+- **Cancelling.** Escape during a drag cancels it and keeps the previous selection. So does a second finger touching the screen.
+- **Clearing.** Escape, while the pointer is over the chart or the chart has keyboard focus, clears the selection. So does a click on the plot that moves less than 5 pixels, including a selection drag that barely moved.
+
+A new selection replaces the previous one: there's no adding to or removing from a selection in this version.
+
+<Callout type="info">
+  The default gesture needs a keyboard modifier, so it can't start from a touch screen. To select by touch, pass a `gesture` without modifiers, such as `{ buttons: [0], modifiers: [], pointerTypes: ['touch'] }`, and pan with two fingers instead, as `chartPan({ minTouches: 2 })` allows. A gesture a finger can start takes one-finger drags over the plot from the browser, so the page doesn't scroll from there.
+</Callout>
+
+## Box or lasso
+
+A lasso is a free-form loop: draw around the points you want, and release. It's closed from the point you release to the point you started. Where a lasso crosses itself, the inside follows the even-odd rule: a region enclosed twice is outside. The radio buttons below change the `shape` option, which the plugin applies without reinstalling. Under the chart, the page counts the selected points per class by looking up its own category array by index.
+
+<LiveExample name="chart-select-lasso" />
+
+## What `onSelect` receives
+
+`onSelect`, and the handle's `select` event, receive a [`SelectEvent`](/api/interfaces/SelectEvent/):
+
+```ts
+interface SelectEvent {
+  /** Per series id, the indices of its selected points, ascending and without repeats. */
+  selection: ReadonlyMap<string, Uint32Array>
+  /** The region in data space, or null when no gesture made the change. */
+  region: { shape: 'box'; xMin: number; xMax: number; yMin: number; yMax: number }
+        | { shape: 'lasso'; points: readonly { x: number; y: number }[] }
+        | null
+}
+```
+
+The indices are positions in each series' store, the same indices `hitTest` and the tooltip use. The library keeps no object per point, so look your own per-point data up by index, as the lasso example does. Treat the map and its arrays as read-only. A selection of a million points is a single 4 MB array.
+
+The event is emitted:
+
+- when a gesture ends, with its region;
+- when the selection is cleared by Escape, a click or `clear()`, with an empty array for each series that had an entry and `region: null`;
+- when a data change moves or drops selected points, with `region: null`. See below.
+
+It isn't emitted when your app sets the selection through the runtime API: your app already knows what it set.
+
+## Data changes
+
+The selection holds indices, so it stays on the same points through zooming and panning, and follows the data as it changes:
+
+| Change | Selection |
+|---|---|
+| `append` | Kept. New points aren't selected. |
+| `trimHead`, `prepend` | Shifted, so the indices still name the same points. Trimmed points are dropped. |
+| `trimTail` | Trimmed points are dropped. |
+| `replace` | The series' part of the selection is cleared. |
+| Removing the series | The series' entry is removed. |
+
+Each change that alters the selection emits `select` once, after the current task, however many changes it made.
+
+## Selecting from your app
+
+The plugin's runtime API, `handle.plugin('chartSelect')`, reads, sets and clears the selection. Selecting a class from a list in your app looks like this:
+
+<LiveExample name="chart-select-programmatic" />
+
+| Call | What it does |
+|---|---|
+| `getSelection()` | The current selection, as in `SelectEvent.selection`. An empty map when nothing is selected. |
+| `setSelection(selection)` | Selects the given indices per series id. Doesn't emit `select`. The arrays are copied, so you keep yours. |
+| `clear()` | Clears the selection and emits `select` with empty arrays. |
+| `getShape()`, `setShape(shape)` | Reads or changes the shape the next gesture draws, until the `shape` option changes. |
+
+`setSelection` throws `ChartGLError` with the code `INVALID_DATA`, and leaves the selection unchanged, when the selection isn't a `Map` of series ids to `Uint32Array`s or names a series the chart doesn't have. Development builds also reject an index at or beyond the series' length; production builds skip that check and drop such indices. Selection is a pointer gesture with no keyboard equivalent, so offer keyboard users a way to select through this API, as the class picker above does.
+
+## Theming
+
+The dimming comes from the `--chartgl-dim-opacity` custom property, `0.15` unless you set it; the `dimOpacity` option overrides it for one chart. The outline is drawn in the axis colour, `--chartgl-axis-color`, with a faint fill. See [Theming](/concepts/theming/).
+
+```css
+.my-chart {
+  --chartgl-dim-opacity: 0.08;
+}
+```
+
+## Custom chart types
+
+`chartSelect` doesn't know how any chart type lays its points out. It asks every chart-type plugin that implements two optional methods, and ignores the others:
+
+- **`hitTestRegion(region)`** answers which of its visible points are inside a region given in data space: a `Map` of series ids to ascending `Uint32Array`s of indices.
+- **`setSelection(selection, style)`** shows a selection: the chart type keeps the selected points bright and multiplies the others' opacity by `style.dimOpacity`. `null` means nothing is selected.
+
+When none of the chart's chart types implements them, development builds warn once, naming the chart types, and the gesture selects nothing. Built on [`createGlPointRenderer`](/api/functions/createGlPointRenderer/), a chart type gets the highlight from the renderer's `setSelection` and `dimOpacity`:
+
+```ts
+let selection: PointSelection | null = null
+let dimOpacity = 1
+
+const instance: ChartTypePluginInstance = {
+  // hitTest, legendItems and dispose as in the custom chart type guide.
+  hitTestRegion(region) {
+    const answer = new Map<string, Uint32Array>()
+    for (const series of ctx.drawnSeries()) {
+      const { x, y, length } = series.store as ReadonlyColumnsStore
+      const inside: number[] = []
+      for (let index = 0; index < length; index++) {
+        if (contains(region, x[index], y[0][index])) inside.push(index)
+      }
+      answer.set(series.id, Uint32Array.from(inside))
+    }
+    return answer
+  },
+  setSelection(next, style) {
+    selection = next
+    dimOpacity = style.dimOpacity
+    ctx.requestUpdate()
+  },
+}
+
+// In the frame listener, for each series' GlPoints:
+points.setSelection(selection === null ? null : (selection.get(series.id) ?? new Uint32Array(0)))
+points.draw(view, { color, size, dimOpacity })
+
+function contains(region: SelectionRegion, px: number, py: number): boolean {
+  if (region.shape === 'box') {
+    return px >= region.xMin && px <= region.xMax && py >= region.yMin && py <= region.yMax
+  }
+  // Even-odd rule: count the edges a ray to the right crosses.
+  let inside = false
+  const { points } = region
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i]
+    const b = points[j]
+    if (a.y > py !== b.y > py && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+```
+
+This scan tests every point, which is fine for thousands. The t-SNE plot reads only the cells of its spatial grid that a small region overlaps, and makes one pass over the columns for a region that covers much of the data. A lasso around 10 million points then takes a few hundred milliseconds, once, when the button is released. The renderer's selection is a mask of one byte per point, uploaded when the selection changes. Positions are never uploaded again for it, and the mask is rebuilt after a lost WebGL context. See [Custom chart types](/guides/custom-chart-type/).
+
+<Callout type="info">
+  `chartSelect` supports Cartesian charts only. On a polar chart it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`. When the plugin is removed, its outline goes and every point is drawn normally again.
+</Callout>

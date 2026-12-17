@@ -1,0 +1,90 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Accuracy curve
+
+`accuracyCurve()` plots a training metric, such as accuracy or loss, per step or epoch for one or more runs. Each run's metric is a line, and a run can also carry a variance band, filled in the run's colour beneath the lines. Runs stream in through the chart's handle as training goes on, and the legend shows and hides each run's line and band together.
+Every option is listed in the generated [`AccuracyCurveOptions` reference](/api/interfaces/AccuracyCurveOptions/), and the factory in [`accuracyCurve`](/api/functions/accuracyCurve/).
+
+## Three runs with bands
+
+Pass `accuracyCurve()` in `plugins` and one series per run in `series`. Each run is drawn in its series' `color`, or in the theme's palette colour for its position when it has none.
+
+Here two runs carry a band of one standard deviation and the third has none. The example adds [chartTicks](/plugins/chart-ticks/), [chartTooltip](/plugins/chart-tooltip/) and [chartLegend](/plugins/chart-legend/). Hover to compare the runs at a step: the tooltip's `valueFormat` reads each band's bounds from the hit. Click a legend item to hide or show a run, line and band together.
+
+<LiveExample name="accuracy-curve-runs" />
+
+## Data
+
+Each run is a series holding a columns store. The accuracy curve draws every such series, or only the series listed in its `series` option.
+
+- **`x` is the step or epoch, ascending** (non-decreasing; equal neighbours are allowed). Only the steps in view are drawn, found by binary search on x. The x axis is linear.
+- **`y` is the metric alone, or the metric and its band.** Give `y: metric` for a run without a band, or `y: [metric, lower, upper]` for a run with one: the metric first, then the band's lower and upper bounds.
+- **Give both bounds or neither.** A run whose `y` has two columns, a lower bound without an upper one, or more than three columns, isn't drawn. The chart reports a `ChartGLError` with code `INVALID_DATA` through `onError`, naming the run. Other runs keep drawing.
+- **Every column has one value per step.** A bound of a different length from `x` is rejected when the series is set, with `INVALID_DATA` naming the run.
+- **Values must be finite.** A diverged run whose metric or bounds hold `NaN`, `Infinity` or `-Infinity` isn't drawn with a gap, exactly as in the [line chart](/charts/line-chart/#data).
+- **The bounds are yours to compute.** The library computes no statistics: supply mean ± one standard deviation, a min-to-max range across seeds, or any other bounds. Where the lower bound rises above the upper one, the region between them is still filled. Smoothing, such as an exponential moving average, is also yours: pass the smoothed metric as the run's `y`.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing it in. Change data only through the chart's handle. A run with a band needs all three columns in every batch you append or prepend.
+
+In development builds, the accuracy curve checks each run's steps and values when they arrive. A run whose steps decrease, or that holds a non-finite value, isn't drawn, and the chart reports `INVALID_DATA` naming the run and the index of the first bad step, never the values. Production builds skip these per-step checks: such data then draws incorrectly, but nothing throws. The band columns check runs in every build.
+
+A run with zero or one step draws nothing and gives no hover result. No error is reported for it. With an `auto` y axis, the y domain covers every run's metric and band.
+
+## Live training
+
+Stream steps through the chart's handle, never through the `series` prop: `handle.series(id).append({ x, y: [metric, lower, upper] })`, then `handle.update()`. Calls on the handle don't render React, and each append uploads only the new steps, to the run's line and band alike.
+
+With the viewport's x axis in `follow` mode, the view keeps its width and moves with the newest steps. This example mounts with no runs, so it shows an empty plot. Starting training adds three empty runs through the `series` prop, which then grow one step per tick. Run C stops early: once the pointer is past its last step, hovering no longer lists it.
+
+<LiveExample name="accuracy-curve-streaming" />
+
+See [Streaming data](/guides/streaming-data/) for trimming and sliding windows.
+
+## Band opacity
+
+The band opacity comes from the theme's `--chartgl-fill-opacity` custom property, `0.4` unless you set it, the same property the [area chart](/charts/area-chart/#fill-opacity) uses. It's multiplied with the run colour's own alpha. The `bandOpacity` option overrides it for one accuracy curve, and `0` hides every band while keeping the lines:
+
+```tsx
+accuracyCurve({ bandOpacity: 0.25, lineWidth: 1.5 })
+```
+
+Changing `bandOpacity` or `lineWidth`, or a run's colour, name or visibility, never uploads data again. The lines and bands are redrawn on the next frame. Drag the slider in the first example to see it.
+
+## Drawing order
+
+Every band is drawn first, then every line. A run's line therefore sits on its own band, and no run's band covers another run's line. Lines are drawn in series order, the last on top.
+
+## Hover and legend
+
+The accuracy curve implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: for each visible run, the step nearest the pointer in x, found by binary search. It gives the step's index, its `x` and its metric as `y`, plus `lower` and `upper` for a run with a band, its position on the line, and its distance from the pointer in pixels. The tooltip shows `y`; its [`valueFormat`](/plugins/chart-tooltip/) can add the bounds from the hit's values, as the first example does.
+- **Runs over different step ranges.** A run gives no hit when the pointer is past its first or last step by more than half its mean step spacing, so a run that stopped early drops out of the tooltip beyond its end. A hidden run gives no hit, and neither does one whose nearest step lies outside the plot area.
+- **`legendItems`**: one item per run, with its name, colour and visibility, and a `toggle` that shows or hides the run's line and band together.
+
+## Runtime API
+
+`accuracyCurve` has no API of its own on the handle: `handle.plugin('accuracyCurve')` returns `undefined`. Change it at runtime by passing new options, which it applies without uploading data again, and change its runs through the handle:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds steps at one end. Only the new steps are uploaded, to the line and the band. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes steps at one end. No data is uploaded. |
+| `handle.series(id).replace(data)` | Replaces the run's data, which is uploaded whole. A replacement can add or drop the band. |
+| `handle.series(id).setStyle({ color, name, visible })` | Restyles the run, line and band together. No data is uploaded. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+The handle changes existing runs only. To add or remove a run, change the `series` prop: see [React and the handle](/concepts/react-and-the-handle/).
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the accuracy curve rebuilds its lines and bands from your data and redraws them as before. You don't need to supply the data again. When the chart unmounts, every texture and program it created for lines and bands is deleted.
+
+<Callout type="info">
+  The accuracy curve needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The accuracy curve is built from two exported building blocks: [`createGlLineRenderer`](/api/functions/createGlLineRenderer/) draws each run's metric and [`createGlAreaRenderer`](/api/functions/createGlAreaRenderer/) fills its band between two `y` columns. Use them to build other line-based charts, such as ROC or precision-recall curves.

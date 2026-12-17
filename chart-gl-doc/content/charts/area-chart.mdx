@@ -1,0 +1,92 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Area chart
+
+`areaChart()` fills the region between each series' values and a baseline on the GPU. The baseline is `y = 0`, or a `y0` column you supply. It handles millions of ordered points per chart, with the same pan, zoom, streaming, hover and legend behaviour as the [line chart](/charts/line-chart/).
+Every option is listed in the generated [`AreaChartOptions` reference](/api/interfaces/AreaChartOptions/), and the factory in [`areaChart`](/api/functions/areaChart/).
+
+## A minimal area chart
+
+Pass `areaChart()` in `plugins` and your data in `series`. Each area is filled in its series' `color`, or in the theme's palette colour for its position when it has none. Fills are partly transparent, so overlapping areas stay distinguishable.
+
+This example adds [chartTicks](/plugins/chart-ticks/), [chartTooltip](/plugins/chart-tooltip/) and [chartLegend](/plugins/chart-legend/). Hover to read each series' value at the pointer, and click a legend item to hide or show its area.
+
+<LiveExample name="area-chart-minimal" />
+
+## Data
+
+The area chart draws every series that holds a columns store, or only the series listed in its `series` option. It fills the region between the first `y` column and the baseline, from the first point to the last, with straight edges between consecutive points.
+
+- **The baseline is `y0`, or 0.** Without a `y0` column, every point's baseline is `y = 0`. With one, each point's fill spans from its `y0` to its `y`. Where `y` drops below the baseline, the region between them is filled on both sides of the crossing.
+- **x must be ascending** (non-decreasing; equal neighbours are allowed). Only the points in view are drawn, plus one either side so the fill reaches both plot edges. They're found by binary search on x.
+- **y and y0 must be finite.** `NaN`, `Infinity` and `-Infinity` aren't drawn as gaps, exactly as in the line chart.
+- **Every column has one value per point.** A `y0` column of a different length from `x` is rejected when the series is set, with a `ChartGLError` whose code is `INVALID_DATA`, naming the series.
+- **Typed arrays are adopted by reference, not copied.** Don't mutate an array after passing it in. Change data only through the chart's handle: `append()`, `prepend()`, `trimHead()`, `trimTail()` or `replace()`. A series with a `y0` column needs `y0` in every batch you append or prepend.
+- An array of `{ x, y }` objects is accepted too, with a baseline of 0. It's copied once into typed columns.
+
+In development builds, the area chart checks each series' points when they arrive. A series whose x decreases, or whose `y` or `y0` holds a non-finite value, isn't drawn. The chart reports `INVALID_DATA` through `onError`, naming the series id and the index of the first bad point, never the values. Other series keep drawing. Production builds skip these per-point checks: such data then draws incorrectly, but nothing throws.
+
+A series with fewer than two points encloses no area, so it draws nothing and gives no hover result. No error is reported for it.
+
+With an `auto` y axis, the y domain covers each series' baseline as well as its values, so the whole fill is in view: down to 0, or to the lowest `y0`.
+
+## A band between two columns
+
+Give a series a `y0` column to fill a band, such as a range from minimum to maximum. Here the band is drawn by `areaChart` and the mean by `lineChart`. Each plugin's `series` option keeps it to its own series, so neither draws the other's.
+
+<LiveExample name="area-chart-band" />
+
+## Fill opacity
+
+The fill opacity comes from the theme's `--chartgl-fill-opacity` custom property, `0.4` unless you set it. It's multiplied with the series colour's own alpha. The `fillOpacity` option overrides it for one area chart:
+
+```tsx
+areaChart({ fillOpacity: 0.25 })
+```
+
+```css
+:root {
+  --chartgl-fill-opacity: 0.3;
+}
+```
+
+Changing `fillOpacity`, a series' colour or its visibility never uploads data again. The areas are redrawn on the next frame. Drag the slider in the band example above to see it.
+
+## Streaming
+
+Stream points through the chart's handle, exactly as for the line chart: see [Streaming](/charts/line-chart/#streaming) and [Streaming data](/guides/streaming-data/). Appending, prepending or trimming uploads only the changed points. With the viewport's x axis in `follow` mode, new points appear at the right edge, and a sliding window trimmed with `trimHead` leaves no stale fill behind.
+
+## Hover and legend
+
+The area chart implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: for each visible series, the point nearest the pointer in x, found by binary search. It gives the point's index, its `x`, `y` and `y0` values (`y0` is 0 without a `y0` column), its position on the area's upper edge, and its distance from the pointer in pixels. The tooltip shows `y`; [custom tooltip content](/plugins/chart-tooltip/#custom-content) can read `y0` from the hit's values. A series whose nearest point lies outside the plot area gives no hit, and so does a hidden one.
+- **`legendItems`**: one item per series it draws, with its name, colour and visibility, and a `toggle` that shows or hides the series.
+
+## Runtime API
+
+`areaChart` has no API of its own on the handle: `handle.plugin('areaChart')` returns `undefined`. Change it at runtime by passing new options, which it applies without uploading data again, and change its series through the handle:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds points at one end. Only the new points are uploaded. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes points at one end. No data is uploaded. |
+| `handle.series(id).replace(data)` | Replaces the series' data, which is uploaded whole. |
+| `handle.series(id).setStyle({ color, name, visible })` | Restyles the series. No data is uploaded. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the area chart rebuilds its GPU resources from your data and redraws the same areas. You don't need to supply the data again. When the chart unmounts, every texture and program the area chart created is deleted.
+
+<Callout type="info">
+  The area chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The area chart draws through `createGlAreaRenderer`, a building block exported for custom chart-type plugins. It fills the region between two columns of a columns store, any `y` column or `y0`, or between one column and 0. It uploads incrementally, draws the visible range and rebuilds itself after a context loss. See [`createGlAreaRenderer`](/api/functions/createGlAreaRenderer/) and [`GlAreaRenderer`](/api/interfaces/GlAreaRenderer/).

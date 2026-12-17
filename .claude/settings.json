@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -p \"require\\('./node_modules/zod/package.json'\\).version\")"
+    ]
+  }
+}

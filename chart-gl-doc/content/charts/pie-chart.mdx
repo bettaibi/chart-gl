@@ -1,0 +1,133 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Pie chart
+
+`pieChart()` shows the shares of a whole as the slices of a pie, or of a donut with a hole in the middle. Hover a slice to read its value and its share, and use the legend to hide slices: the others then fill the circle.
+Every option is listed in the generated [`PieChartOptions` reference](/api/interfaces/PieChartOptions/), and the factory in [`pieChart`](/api/functions/pieChart/).
+
+A pie draws a few slices, so it draws them in SVG rather than on the GPU. A chart whose plugins are `pieChart`, `chartTooltip` and `chartLegend` creates no canvas and no WebGL context, so it doesn't count against the browser's limit on live WebGL contexts and works where WebGL2 isn't available.
+
+## A minimal pie
+
+Pass `pieChart()` in `plugins`, and a series whose data is a records store of `{ label, value }` items. Add [`chartTooltip`](/plugins/chart-tooltip/) to read a slice on hover, and [`chartLegend`](/plugins/chart-legend/) to list the slices. Click a legend item, or focus it and press Enter or Space, to hide or show its slice.
+
+<LiveExample name="pie-chart-minimal" />
+
+## Data
+
+The pie draws one series holding a records store, created with [`createRecordsStore`](/api/functions/createRecordsStore/):
+
+```tsx
+import { ChartGL, chartLegend, chartTooltip, createRecordsStore, pieChart } from 'chart-gl';
+
+const shares = createRecordsStore([
+  { label: 'Web pages', value: 50 },
+  { label: 'Books', value: 30 },
+  { label: 'Code', value: 20, color: '#e4572e' }, // its own colour
+]);
+
+<ChartGL
+  plugins={[pieChart(), chartTooltip(), chartLegend()]}
+  series={[{ id: 'sources', name: 'Training data by source', data: shares }]}
+/>
+```
+
+- **Each record is a slice,** in the records' order, clockwise from 12 o'clock. Slices are never sorted, and the first one always starts at the top.
+- **A slice's angle is its value's share of the total** of the visible slices. Values don't need to add up to 100.
+- **Values of 0, negative values, `NaN` and `Infinity` count as 0.** Their slices have no width: they're listed in the legend, but hovering never finds them. No error is reported.
+- **Nothing is drawn** when there are no records, when every value counts as 0, or when every slice is hidden. No error is reported then either, and hovering shows nothing.
+- **A pie draws one series.** With several series holding records, it draws the first, or the first listed in its `series` option, and reports the others once through `onError` with code `INVALID_DATA`. Nested or multi-ring pies aren't supported.
+- **The store copies your records,** so changing your array afterwards changes nothing. Replace the records instead, as in [Replacing the records](#replacing-the-records).
+
+Labels aren't drawn on the pie. They're shown in the legend and the tooltip, as text, never as HTML.
+
+## Size and shape
+
+The pie is centred in the plot area, and its radius is that of the largest circle that fits there. It stays circular when the chart is resized, and refits on every resize.
+
+| Option | What it sets | Default |
+|---|---|---|
+| `innerRadius` | The radius of the hole, as a fraction of the pie's radius, from 0 up to, but not including, 1. `0.6` gives a donut whose hole spans 60% of its radius | `0`: a full pie |
+| `padAngle` | The gap between neighbouring slices, in radians, such as `0.02`. A pie with a single slice has no gap | `0`: no gap |
+| `cornerRadius` | The radius of the slices' rounded corners, in pixels. It's capped at half the ring's thickness | `0`: square corners |
+
+Because `innerRadius` is a fraction, the hole keeps its proportion when the chart is resized. Gaps and corners are drawn by [d3-shape](https://d3js.org/d3-shape/arc), as its `pie.padAngle` and `arc.cornerRadius` draw them.
+
+This example draws a donut with gaps and rounded corners. Switch the shape, turn the gaps off, or move to the next month: each month passes a new records store.
+
+<LiveExample name="pie-chart-donut" />
+
+## Colour
+
+Slices take the theme's categorical palette, `--chartgl-palette`, in record order: the first slice the first colour, and so on. With more slices than colours, the palette repeats. The slices follow the palette when the theme changes and you call `refreshTheme()` on the handle. See [Theming](/concepts/theming/).
+
+A record's own `color`, any CSS colour, wins over the palette, as the "Idle" slice shows in the donut example. A `color` that isn't a CSS colour falls back to the palette's colour, and development builds report it through `onError` with code `INVALID_DATA`.
+
+## Hover and legend
+
+The pie implements the two contracts that the tooltip and legend plugins read:
+
+- **`hitTest`** finds the slice under the pointer from the pointer's angle and its distance from the centre. A hit has:
+  - `index`: the record's position in the store;
+  - `values`: `{ value, percent }`, the record's value and the slice's share of the visible total, from 0 to 100;
+  - `label` and `color`: the record's label and the slice's colour, which the tooltip shows in place of the series' name and colour;
+  - `position` at the middle of the slice.
+
+  The pointer in a donut's hole, or outside the pie, finds nothing. Hover goes by angle and distance only, so a gap from `padAngle`, or a corner rounded off by `cornerRadius`, counts as part of the slice it was taken from.
+- **`legendItems`** returns one item per record, slices without width included, with the record's label and the slice's colour. Toggling an item hides or shows its slice. The other slices then fill the circle, and their percentages are recomputed over what's visible.
+
+### Showing the percentage
+
+By default, the tooltip shows a slice's label and value. To show its share too, read `hit.values.percent` in a `valueFormat`, as the examples on this page do:
+
+```tsx
+chartTooltip({
+  valueFormat: (value, { hit }) => `${value.toLocaleString()} (${Math.round(hit.values.percent)}%)`,
+});
+```
+
+### Hidden slices
+
+Hiding a slice is the chart's own state: your records never change. A hidden slice stays hidden when the records are replaced, as long as a record with the same label is still there. When labels repeat, slices are told apart by their order among the records with that label. A hidden slice whose label is gone from the new records is forgotten.
+
+Hiding the whole series, with `handle.series(id).setStyle({ visible: false })`, hides every slice and shows every legend item as hidden. Showing an item then shows the series again.
+
+## Replacing the records
+
+The chart has no data controls of its own: your app chooses what to show and passes the records. There are three ways to replace them, and each lays the slices out again on the next frame without remounting the chart:
+
+- **Pass a new records store in the `series` prop**, as the donut example does.
+- **Call `handle.series(id).replace(store)`** with a new records store, outside React.
+- **Call the store's own `replace(records)`**, then `handle.update()`.
+
+## Polar charts and other plugins
+
+A pie chart is polar: it has an angle around a centre and a radius from it, not an x and a y axis (see [Coordinates](/concepts/coordinates/)). This changes which plugins it can have:
+
+- **Cartesian plugins don't apply.** `chartZoom`, `chartPan`, `chartTicks`, `chartGrid`, `chartLabel` and `chartSelect` work on x and y, so they're rejected on a pie chart with code `UNSUPPORTED_COORDINATES`. Development builds throw; production builds skip the plugin, draw the pie, and report the error through `onError`. The [Errors](/concepts/errors-and-webgl/) page shows this live.
+- **A pie takes no other chart type.** A polar chart has exactly one chart-type plugin, so adding `lineChart` or a second `pieChart` is rejected with code `COORDINATE_CONFLICT`.
+- **`chartTooltip` and `chartLegend` work as on any chart.** Polar charts have no tooltip header.
+
+There's no zoom or pan on a pie chart.
+
+## Runtime API
+
+`pieChart` has no API of its own on the handle: `handle.plugin('pieChart')` returns `undefined`. Change it at runtime by passing new options, and change its records through the series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).replace(store)` | Replaces the records. The slices are laid out again on the next frame. |
+| `store.replace(records)`, then `handle.update()` | Replaces a store's records in place. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows the whole pie. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+<Callout type="info">
+  When the plugin is removed, or the chart unmounts, every element and listener the pie created is removed with it.
+</Callout>
+
+## Custom chart types
+
+The pie draws with an exported building block, [`createSvgArcRenderer`](/api/functions/createSvgArcRenderer/). It draws annular sectors, pie or donut slices, as SVG paths with d3-shape's `arc`, in the group your plugin gets from the chart, and sets their colours through CSSOM. It never creates a WebGL context. A custom polar chart type, such as a gauge or a sunburst ring, can lay arcs out with d3-shape's `pie` or its own maths, draw them with it from its `frame` listener, and find the arc under the pointer from the pointer's angle and distance from the centre, as the pie does. Angles are in radians, clockwise from 12 o'clock.

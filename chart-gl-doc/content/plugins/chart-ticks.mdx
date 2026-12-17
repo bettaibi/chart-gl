@@ -1,0 +1,92 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartTicks
+
+`chartTicks()` draws an x axis along the bottom of the plot area and a y axis along its left edge, each with tick marks and tick labels. It works on Cartesian charts with any scale type: linear, time and index (categories).
+Every option is listed in the generated [`ChartTicksOptions` reference](/api/interfaces/ChartTicksOptions/), and the factory in [`chartTicks`](/api/functions/chartTicks/).
+
+## Axes on a line chart
+
+Add `chartTicks()` to `plugins`, next to a chart type. Tick values are the data values the axes show, read from the chart's viewport.
+
+<LiveExample name="chart-ticks-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `showX`, `showY` | `true` | Draws the x axis or the y axis. |
+| `xTicks`, `yTicks` | the scale's default | A hint for how many ticks an axis has. d3 picks round values near that count. |
+| `xFormat`, `yFormat` | see below | Formats an axis' tick labels. |
+
+Without a formatter:
+
+- a **linear** axis uses d3's number format;
+- a **time** axis uses d3's multi-scale time format;
+- an **index** axis uses the category labels.
+
+A formatter receives the tick's value and a context holding the axis, its scale type, the tick's position and the `defaultLabel`. Return a string:
+
+```tsx
+chartTicks({
+  yFormat: (value) => `${value} ms`,
+  xFormat: (value, { defaultLabel }) => `Step ${defaultLabel}`,
+})
+```
+
+What a formatter returns is rendered as **text, never as HTML**. A formatter returning `"<b>x</b>"` shows those characters literally. If a formatter throws, the chart reports a `ChartGLError` with code `PLUGIN_FAILED` through `onError`, and that axis keeps its previous labels.
+
+Formatters are compared like every function option: an inline function re-created on every render isn't a change. The newest one is used from the axes' next redraw.
+
+## Time axes
+
+When the viewport's x axis has `type: 'time'`, x values are milliseconds since the epoch, and tick labels read as dates and times. The format follows the visible span: days across a week, hours across a day, and minutes across an hour or two. Pick a span below to see it change.
+
+<LiveExample name="chart-ticks-time" />
+
+Times are formatted in the browser's local time zone, which is d3's default.
+
+## Index axes
+
+An index axis holds categories, such as bar categories or heatmap tokens. Category `i` sits at `i`, and the chart type supplies its label through the viewport, with `ctx.viewport.setIndexLabels`. On an index axis, `chartTicks`:
+
+- places ticks at whole categories only, never between them;
+- labels each tick with its category label, or with its position as a number when the chart type supplies no labels;
+- when the labels would overlap, labels only every 2nd, 5th, 10th, 20th, … category, so no two labels overlap. Zooming in labels more categories, until every category in view has its label.
+
+Labels that aren't shown are never created. With 4,096 tokens, the axis holds only as many label nodes as fit on screen.
+
+The example below uses a minimal custom chart type, `categoryBars`, which draws one bar per category and supplies the labels. Switch to 4,096 tokens, then zoom in.
+
+<LiveExample name="chart-ticks-index" />
+
+On an index axis, `xTicks` caps how many categories get a tick, and labels that would still overlap are thinned further.
+
+## Layout
+
+The axes sit in the chart's `padding`, which they don't grow. Long tick labels are clipped by the padding, so give the chart enough room for yours: the default left padding of 45 pixels fits y labels of about five characters at the default font size.
+
+## Hiding ticks
+
+Some charts have axes whose values mean nothing to a reader, such as the two dimensions of a t-SNE embedding. `chartTicks` has no chart-specific defaults, so decide per chart:
+
+- leave `chartTicks` out of `plugins` to draw no axes at all;
+- turn one axis off with `showX: false` or `showY: false`;
+- keep the axis lines and tick marks but drop the labels with a formatter that returns an empty string, such as `xFormat: () => ''`.
+
+## Theme
+
+| Element | Theme property |
+|---|---|
+| Axis lines and tick marks | `--chartgl-axis-color` |
+| Tick labels | `--chartgl-text-color`, `--chartgl-font-family`, `--chartgl-font-size` |
+
+After changing these custom properties, call the chart handle's `refreshTheme()`: the axes restyle on the next frame.
+
+## Redraws
+
+The axes redraw when the viewport's domains or scale types change, on the same frame as the data, and when the chart is resized or the theme or the options change. Frames that change none of these, such as frames where the pointer only moves over the plot, leave the axes' DOM untouched.
+
+<Callout type="info">
+  `chartTicks` supports Cartesian charts only. Installing it on a polar chart, such as a pie chart, throws a `ChartGLError` with code `UNSUPPORTED_COORDINATES` in development builds. Production builds skip the plugin, report the error through `onError` and draw the rest of the chart.
+</Callout>

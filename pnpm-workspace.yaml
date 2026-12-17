@@ -1,0 +1,15 @@
+packages:
+  - chart-gl
+  - chart-gl-doc
+  # React 18 for the library's React tests, which run against React 18 and 19 (FEAT-009).
+  - chart-gl/test/react-18
+
+# Refuse to install with a Node or pnpm version outside `engines`.
+engineStrict: true
+
+overrides:
+  # nextra-theme-docs 4.6.1 validates Layout props without `children`; zod 4.4.3 and later (tested) reject the
+  # missing `z.custom` key ("expected nonoptional"), which fails every page. Drop this override
+  # once a Nextra release supports current zod.
+  'nextra>zod': ~4.3.6
+  'nextra-theme-docs>zod': ~4.3.6

@@ -1,0 +1,18 @@
+import { LiveExample } from '@/features/live-example'
+
+// expect: none
+
+# A page with code samples that mention the package source and raw HTML
+
+```tsx
+import { ChartGL } from '../../chart-gl/src/index.js'
+```
+
+Never write `<div dangerouslySetInnerHTML={{ __html: text }} />`: render the text as JSX instead.
+The attribute is called dangerouslySetInnerHTML for a reason.
+
+```tsx
+<div dangerouslySetInnerHTML={{ __html: text }} />
+```
+
+<LiveExample name="hello-counter" />

@@ -1,0 +1,83 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Series and data
+
+A chart draws **series**. Each series holds its data in a **store**. This page explains the difference, the three kinds of store, and how data gets in and changes.
+Series are defined by [`SeriesDefinition`](/api/interfaces/SeriesDefinition/), and their data by [`SeriesData`](/api/type-aliases/SeriesData/).
+
+## Series vs store
+
+A **series** is the identity: an `id`, a `name`, a `color` and whether it's `visible`. It's what the legend lists, what the tooltip names and what a visibility toggle acts on.
+
+A **store** is the bytes: typed-array columns, a matrix or a few records.
+
+Changing a series' name, colour or visibility never touches its store, so it never uploads data to the GPU again. That's why hiding one series of a million points is instant.
+
+## Three kinds of store
+
+| Store | Holds | Used by | Created with |
+|---|---|---|---|
+| `columns` | Typed-array columns of equal length: `x` (Float64), one or more `y` (Float32), and optional `y0`, `category`, `size` and `color` | Line, and the area, bar, histogram and scatter charts to come | [`createColumnsStore`](/api/functions/createColumnsStore/), or plain columns in `data` |
+| `matrix` | A row-major Float32 grid, with row and column labels | The attention heatmap to come | [`createMatrixStore`](/api/functions/createMatrixStore/) |
+| `records` | A small array of `{ label, value }` or `{ label, values }` objects | The [pie](/charts/pie-chart/) and [radar](/charts/radar-chart/) charts | [`createRecordsStore`](/api/functions/createRecordsStore/) |
+
+A chart type draws the series whose store it accepts: `lineChart` draws columns stores. Stacked charts stack several series that share one `x` sequence, one layer per series: see the [stacked area chart](/charts/stacked-area-chart/) and the [stacked bar chart](/charts/stacked-bar-chart/).
+
+A series' `data` can be a store, or something that becomes a columns store:
+
+- **columns**, `{ x, y }` with typed arrays or number arrays ([`ColumnsInput`](/api/interfaces/ColumnsInput/));
+- **points**, an array of `{ x, y }` objects ([`XYPoint`](/api/interfaces/XYPoint/)).
+
+## Typed arrays are adopted by reference
+
+When you pass a `Float64Array` for `x` and a `Float32Array` for `y`, the store keeps those very arrays. Ten million points cost no second copy.
+
+**Don't write to an array after passing it in.** The store and the GPU copy made from it assume the data changes only through the chart. An in-place edit is unsupported and what's drawn afterwards is undefined. To change data, use the series API below, or replace the data with new arrays.
+
+Arrays of another type, such as a `number[]`, are copied once into the right typed array.
+
+## The `{ x, y }[]` adapter copies once
+
+An array of `{ x, y }` objects is accepted for convenience. It's copied once into a Float64 `x` column and a Float32 `y` column, and the store keeps no reference to it. For large data, prefer typed arrays: one JavaScript object per point costs several times the memory and is slow to create. The [Performance guide](/guides/performance/) times the difference. To build such a store yourself, use [`createColumnsStoreFromPoints`](/api/functions/createColumnsStoreFromPoints/).
+
+## Ascending x for ordered charts
+
+Line, area and bar charts need each series' x to be ascending: equal neighbours are allowed, a decrease isn't. They find the points in view by binary search, which is what keeps drawing and hovering fast at millions of points. Development builds check it, and `lineChart` reports a series whose x decreases as `INVALID_DATA` and doesn't draw it. Production builds skip the per-point check. Scatter data has no order requirement.
+
+## Append, prepend and trim
+
+A columns store grows and shrinks at both ends. Through the chart handle's `series(id)` ([`SeriesApi`](/api/interfaces/SeriesApi/)):
+
+| Call | What it does |
+|---|---|
+| `append({ x, y })` | Adds points after the last one. The batch is copied. For an ordered chart, its x values must not start below the series' last x. |
+| `prepend({ x, y })` | Adds points before the first one. For an ordered chart, its x values must not end above the series' first x. |
+| `trimHead(count)`, `trimTail(count)` | Removes points from either end. `Infinity` removes them all. |
+| `replace(data)` | Replaces the whole series' data. |
+| `setStyle({ name, color, visible })` | Changes the series without touching its data. |
+
+The next frame uploads only the points that changed: appending k points costs O(k), whatever the series' size. Changes in the middle of a store aren't supported: replace the data instead.
+
+<LiveExample name="concept-series-data" />
+
+The first series is given as typed arrays, the second as `{ x, y }` objects. The buttons change the first one through the handle. The **Last change** line comes from the typed `datachange` event.
+
+Each call on the series API schedules a frame, so calling `update()` afterwards costs nothing more. If you hold a store and change it through its own methods instead, the chart still draws the change correctly, but it isn't told: no `datachange` event fires and no frame is scheduled, so call the handle's `update()` afterwards.
+
+The handle writes data, and doesn't read it back: it has no call for a series' length or its points. Keep what your app needs to know about its data, as the example keeps its first and last x.
+
+## Per-point metadata is looked up by index
+
+The library never needs one JavaScript object per point. Labels, IDs or anything else about a point stay in your own arrays, and are looked up by the point's index. The tooltip's `getPointLabel(seriesId, index)` works this way, and so does the `index` in every hit the chart reports. That keeps per-point data out of the hot path, at millions of points.
+
+## x precision and origins
+
+The GPU works in 32-bit floats, which hold about 7 significant digits. Epoch milliseconds have 13. So x is stored as Float64 on the CPU, and uploaded relative to an **origin**: the store's `origin`, the integer nearest the middle of its first and last x when the data is loaded. Large x values such as timestamps therefore keep their precision when you zoom into a short window. Points with integer spacing within 2²⁴ of the origin stay exact: for timestamps at 1 ms spacing, about 4.6 hours either side.
+
+The origin is chosen when a store is created or replaced. An empty store takes it from the first batch that brings data. After that it stays fixed across appends, prepends and trims until the data is replaced. A very long-lived stream far from its origin can lose precision when zoomed in deeply. Replacing the data picks a new origin.
+
+<Callout type="info">
+  Hidden series keep their data, and on an `auto` y axis their values still count towards the fitted range.
+</Callout>

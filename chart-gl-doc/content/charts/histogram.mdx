@@ -1,0 +1,134 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Histogram
+
+`histogram()` takes raw values and draws their distribution: it bins each series' values and draws one bar per bin on the GPU, so you don't have to bin millions of values in your app first. The bars sit on a continuous x axis, edge to edge across the range of the values. Bins are computed when the data changes, never when you zoom or pan, so zoom and pan cost nothing extra.
+Every option is listed in the generated [`HistogramOptions` reference](/api/interfaces/HistogramOptions/), and the factory in [`histogram`](/api/functions/histogram/).
+
+## A minimal histogram
+
+Pass `histogram()` in `plugins`, and a series whose `y` column holds the values. The example below bins one million normally distributed values, generated in your browser, into a bell shape. Bars are drawn in the series' `color`, or in the theme's palette colour for its position when it has none.
+
+Hover a bar to read its range and count. Scroll to zoom and drag to pan along the values: the bins keep their edges and counts, and only the view changes.
+
+<LiveExample name="histogram-minimal" />
+
+## Data
+
+Each series gives its values as its first `y` column, in any order. Unlike the line, area and bar charts, the values don't need to be sorted.
+
+- **`x` is ignored.** A columns store always has an `x` column, so give it anything of the same length, such as each value's index or timestamp. Several series can share one `x` array, because typed arrays are adopted by reference.
+- **Other columns are ignored too:** other `y` columns and `y0`.
+- **`NaN`, `Infinity` and `-Infinity` are never counted**, and no error is reported for them. With an automatic domain, the bins cover the finite values only.
+- **Don't mutate an array after passing it in.** Change data only through the chart's handle.
+
+```tsx
+const values = Float32Array.from(latencies); // what to bin
+const x = Float64Array.from(values, (_, index) => index); // ignored by the histogram
+
+<ChartGL
+  plugins={[histogram(), chartTicks(), chartTooltip()]}
+  series={[{ id: 'latency', name: 'Latency', data: { x, y: values } }]}
+/>
+```
+
+A series with no values draws no bins, with no error. When every value is the same, the chart follows d3-array: one bin that starts and ends at that value. It's drawn one pixel wide, and you can still hover it.
+
+With an `auto` x axis, the domain spans every series' bins, from the first bin's lower edge to the last bin's upper edge. With an `auto` y axis, it runs from 0 to the largest count. Hidden series count toward both, so hiding one doesn't rescale the axes.
+
+## Choosing the bins
+
+Bins follow d3-array's [`bin()`](https://d3js.org/d3-array/bin): each bin includes its lower edge and excludes its upper edge, except the last bin, which includes both. Three options choose the bins:
+
+| Option | What it sets | Default |
+|---|---|---|
+| `count` | The approximate number of bins. As in d3-array, the edges are rounded to nice values, such as multiples of 1, 2 or 5 times a power of ten, so the actual number of bins can differ. A whole number from 1 to 1,000,000. | Sturges' rule: ⌈log₂ n⌉ + 1 for n values |
+| `thresholds` | The edges between bins, in strictly ascending order. Thresholds outside the domain are dropped, as in d3-array, so they're no error. | Derived from `count` |
+| `domain` | `[min, max]`: the range the bins cover. Values outside it aren't counted. | The range of the values, extended to nice values when the edges come from a count |
+
+Give at most one of `count` and `thresholds`. Without a `domain`, the domain is extended to nice values, so the first and last bins are as wide as the others. `thresholds` and `domain` are compared by content, so an inline array that doesn't change isn't a change. Changing any of the three bins every series again, from the data already in the chart, and uploads only the new bins.
+
+```tsx
+histogram({ count: 40 }) // about 40 bins over the values' range
+histogram({ count: 50, domain: [0, 1_000] }) // fixed bins: 20 wide, from 0 to 1,000
+histogram({ thresholds: [0, 10, 50, 100, 500] }) // uneven bins
+```
+
+Invalid options are reported as a `ChartGLError` with code `INVALID_DATA`, naming the option, when the plugin is installed or updated. That covers a `count` together with `thresholds`, a `count` that isn't a whole number from 1 to 1,000,000, `thresholds` that aren't numbers in strictly ascending order, and a `domain` that isn't two finite numbers with its minimum first. Development builds throw the error, which reaches your error boundary; production builds report it through `onError`.
+
+### Several series
+
+With several series, the histograms are overlaid in series order, the last one on top, each in its own colour. Give them colours with some transparency, such as `'rgba(37, 99, 235, 0.55)'`, so the overlap shows.
+
+Each series is binned over its own values, with the same options. With the automatic defaults, two series therefore get different bin edges. To compare series bin for bin, give them the same edges: set `thresholds`, or a `count` and a `domain`. Switch between the three below. Click a legend item to hide or show a series: that uploads nothing and doesn't bin anything again.
+
+<LiveExample name="histogram-bins" />
+
+## Streaming
+
+Append values through the chart's handle, as for any series: `chart.series(id).append({ x, y })`, then `update()`. What happens next depends on whether the bins are fixed:
+
+- **Fixed bins**, given by `thresholds`, or by a `count` with a `domain`: the edges never move. Appending or trimming k values only updates the counts, in O(k). Only the bars from the first changed bin onward are uploaded again, with no new GPU memory.
+- **Automatic bins**: any new value can move the domain, and with it every edge. On the next frame, the series is binned again in full, which costs O(n), and every bar is uploaded again.
+
+Either way, only the bins are uploaded, never your values. The example below streams 500 response times every 100 ms into 50 fixed bins from 0 to 1,000 ms, and keeps the latest 200,000 by trimming the oldest. Response times above 1,000 ms aren't counted.
+
+<LiveExample name="histogram-streaming" />
+
+```tsx
+histogram({ count: 50, domain: [0, 1_000] }) // fixed bins
+
+chart.series('latency').append({ x: sequenceNumbers, y: responseTimes });
+chart.series('latency').trimHead(dropped); // a sliding window: trimmed values are subtracted
+chart.update();
+```
+
+Binning runs on the main thread. Binning 10 million values in full takes about 0.14 s, so for very large streams, fix the bins.
+
+## Hover and legend
+
+The histogram implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`** finds, for each visible series, the bin whose range holds the pointer's x, by binary search over the bin edges. Each hit has the bin's index and three values: `x0` and `x1`, the bin's lower and upper edges, and `y`, its exact count. The hit's position is at the centre of the bar's top, and its distance is 0 when the pointer is inside the bar, otherwise the distance in pixels to it. A hidden series gives no hit.
+- **`legendItems`** returns one item per series, with its name, colour and visibility, and a `toggle` that shows or hides it.
+
+The tooltip's header shows the pointer's x, and each row shows `y`, the bin's count. To show the bin's range as well, read `x0` and `x1` from the hit, for example in the tooltip's `getPointLabel`, which shows its result next to the series' name. The examples on this page do this:
+
+```tsx
+chartTooltip({
+  xLabel: 'Value',
+  getPointLabel: (_seriesId, _bin, hit) =>
+    `${hit.values.x0.toLocaleString()} to ${hit.values.x1.toLocaleString()}`,
+})
+```
+
+A hit's `index` is the bin's index, not the index of a value in the series.
+
+## Runtime API
+
+`histogram` has no API of its own on the handle: `handle.plugin('histogram')` returns `undefined`. Change it at runtime by passing new options, and change its values through their series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds values. With fixed bins, only the counts are updated; otherwise the series is binned again in full on the next frame. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes values. With fixed bins, their counts are subtracted; otherwise the series is binned again in full. |
+| `handle.series(id).replace(data)` | Replaces one series' values. That series is binned again in full. |
+| `handle.series(id).setStyle({ color, name })` | Recolours or renames a series. No data is uploaded. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a series. Nothing is binned again or uploaded. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the chart uploads the bins it already holds again and redraws the same bars, without binning anything again. You don't need to supply the data again. When the chart unmounts, every texture and program it created is deleted, and every series' bins are released.
+
+<Callout type="info">
+  The histogram needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The histogram is built from two exported building blocks: [`createBinTransform`](/api/functions/createBinTransform/), which bins one column of a store and keeps the counts up to date as data streams in, and [`createGlRectRenderer`](/api/functions/createGlRectRenderer/), whose rectangles can take their width from a column of a store, as bins do. A custom distribution chart type can combine them the same way.

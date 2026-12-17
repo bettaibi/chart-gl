@@ -1,0 +1,140 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Stacked bar chart
+
+`stackedBarChart()` draws one bar per category and stacks every series in it as a segment, on the GPU. The height of each bar shows the category's total, and its segments show the parts. Categories, labels, padding, zoom and pan, streaming and context loss work as in the [bar chart](/charts/bar-chart/). This page covers only what stacking changes.
+Every option is listed in the generated [`StackedBarChartOptions` reference](/api/interfaces/StackedBarChartOptions/), and the factory in [`stackedBarChart`](/api/functions/stackedBarChart/).
+
+## A minimal stacked bar chart
+
+Pass `stackedBarChart({ categories })` in `plugins`, with one label per category, and one series per part, each with one value per category. The first series is the bottom segment of every bar. Each segment is drawn in its series' `color`, or in the theme's palette colour for its position when it has none.
+
+Hover a quarter to read each part and its running total: the top row's running total is the bar's total. Click a legend item to hide or show a part.
+
+<LiveExample name="stacked-bar-chart-minimal" />
+
+## Series are segments
+
+Each series the chart draws gives one segment of every bar: every series that holds a columns store, or only the series listed in the `series` option. Because a segment belongs to a series, everything you do to a series works on its segments:
+
+- **The legend** lists one item per series, and its toggle shows or hides that series' segments.
+- **The tooltip** names each row after the series, in its colour.
+- **`setStyle({ name, color, visible })`** on the handle, or the same fields in the `series` prop, rename, recolour, hide or show a series.
+
+Segments stack in the order of the chart's series, whatever the order of the `series` option. A series' values are its first `y` column. Other `y` columns and `y0` are ignored.
+
+## Categories and data
+
+Categories and their labels work exactly as in the bar chart: see [Categories and data](/charts/bar-chart/#categories-and-data). The `categories` option takes an array of labels or a function, a series' `x` is the category index of each value, and with an array of categories, every series needs exactly one value per category. A series with a different number of values isn't drawn, and the chart reports a `ChartGLError` with code `INVALID_DATA` through `onError`, naming it. The other series are stacked without it.
+
+Stacking adds one rule: **every series has the same categories**. Every series must have the same number of values, with the same `x` in the same order. The simplest way is to pass one `Float64Array` as every series' `x`: typed arrays are adopted by reference, so the series share it at no cost. If the series have different lengths, the chart draws nothing and reports `INVALID_DATA`, naming the series, until the lengths agree again.
+
+```tsx
+const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
+const x = Float64Array.from(quarters, (_, index) => index); // 0, 1, 2, 3, shared by every series
+
+<ChartGL
+  plugins={[stackedBarChart({ categories: quarters }), chartTicks()]}
+  series={[
+    { id: 'hardware', name: 'Hardware', data: { x, y: [12, 15, 9, 18] } },
+    { id: 'software', name: 'Software', data: { x, y: [8, 9, 11, 10] } },
+  ]}
+/>
+```
+
+In development builds, the chart also checks every value, as the bar chart does. It also checks that every series' `x` equals the first series'. If a check fails, nothing is drawn and the chart reports `INVALID_DATA`, naming the series and the index of the first bad value, never the values or labels. Production builds skip these per-value checks.
+
+With an array of categories and no series, the axis shows its labels on an empty plot, with no error. With an `auto` y axis, the y domain covers every bar whole, totals included, and 0.
+
+## Hiding a series restacks
+
+Hiding a series, from the legend or with `visible: false`, takes it out of every bar. The segments above it drop down to close the gap, and an `auto` y axis fits the new totals. The hidden series gives no hover result. Showing it again puts it back in its place.
+
+Hiding or showing a series recomputes the stacked bounds on the CPU and uploads them again, but never uploads your series' own data. Changing a series' colour or name uploads nothing.
+
+Hiding every series leaves the category labels on an empty plot, with no error.
+
+## Mixed-sign data: the stack offset
+
+The `offset` option says how negative values stack:
+
+- **`'diverging'`**, the default: values of 0 or more stack upward from 0, and negative values stack downward from 0. Positive and negative segments never overlap.
+- **`'zero-based'`**: each segment starts where the segment below it ends, from 0, whatever the sign of its value. A negative value draws its segment downward from the one below, overlapping it.
+
+For data that's all positive, or all negative, both give the same bars. Switch between them below. Changing the offset restacks every bar, as hiding a series does.
+
+<LiveExample name="stacked-bar-chart-offsets" />
+
+## Spacing
+
+There's one bar per category, so only `categoryPadding` applies: the part of each category's band left empty between neighbouring bars, from 0 up to, but not including, 1. It defaults to `0.2`, so each bar fills 80% of its band, as in the bar chart. Changing it uploads no data.
+
+```tsx
+stackedBarChart({ categories: quarters, categoryPadding: 0.4 })
+```
+
+## Streaming
+
+Stream bars through the chart's handle, as for the [bar chart](/charts/bar-chart/#streaming), with one rule: **every series gets the same categories in the same task**. Append, prepend or trim each series one after the other, then call `update()`. The next frame then stacks only the new categories and uploads only their segments.
+
+```tsx
+const x = [nextCategory, nextCategory + 1]; // the indices after the last category so far
+chart.series('hardware').append({ x, y: [14, 17] });
+chart.series('software').append({ x, y: [9, 12] });
+chart.series('services').append({ x, y: [5, 6] });
+chart.update();
+```
+
+If a frame runs while some series have new values and others don't, the chart reports `INVALID_DATA` and draws nothing for that frame. It catches up as soon as the lengths agree again. As in the bar chart, appends and trims aren't checked against an array of categories, so streamed bars can run ahead of their labels. For a long-running stream, give `categories` as a function: see [Labels from a function](/charts/bar-chart/#labels-from-a-function).
+
+## Hover and legend
+
+The stacked bar chart implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`** finds the category under the pointer by index arithmetic, without searching, and returns each visible series' segment at that category, bottom first. Each hit has the value's index in the series and four values: `x`, the category index; `y`, the series' own value; and `lower` and `upper`, the segment's stacked bounds. `upper` is the running total up to and including that series. The hit's position is at the centre of the bar on the segment's upper bound, and its distance is 0 when the pointer is inside the segment, otherwise the distance in pixels to it. When the pointer is in the gap between two bars, there are no hits and the tooltip hides. A hidden series gives no hit.
+- **`legendItems`** returns one item per series, with its name, colour and visibility, and a `toggle` that shows or hides it.
+
+The tooltip's header shows the category's label, and each row shows `y`, the series' own value. To show the running total as well, read `upper` from the hit in a [value formatter](/plugins/chart-tooltip/#formatting-values), as the first example does. The `lower` and `upper` keys are the same as the [stacked area chart's](/charts/stacked-area-chart/#hover-and-legend), so one formatter works for both:
+
+```tsx
+chartTooltip({
+  valueFormat: (value, { hit, defaultLabel }) =>
+    hit.values.upper === undefined
+      ? defaultLabel
+      : `${defaultLabel} (running total ${hit.values.upper.toLocaleString()})`,
+})
+```
+
+With all-positive data, the top visible series' `upper` is the bar's total. With mixed-sign data under the `'diverging'` offset, positive and negative segments stack apart, so no single `upper` holds the net total. Add up the hits' `y` values, for example in custom [tooltip content](/plugins/chart-tooltip/), to show it.
+
+To read the category's label from a hit, look it up from the hit's `x`: `chart.viewport.indexLabel('x', hit.values.x)`.
+
+## Runtime API
+
+`stackedBarChart` has no API of its own on the handle: `handle.plugin('stackedBarChart')` returns `undefined`. Change it at runtime by passing new options, and change its bars through their series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).append(batch)`, `.prepend(batch)` | Adds values for new categories at one end of one series. Do it for every series before the next frame. Only the new categories are stacked and uploaded. |
+| `handle.series(id).trimHead(count)`, `.trimTail(count)` | Removes values at one end of one series. Do it for every series alike. |
+| `handle.series(id).replace(data)` | Replaces one series' values. Its value count is checked against `categories`, every bar is restacked, and the stacked bounds are uploaded whole. |
+| `handle.series(id).setStyle({ color, name })` | Recolours or renames a series. No data is uploaded. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows a series, which restacks the others. |
+| `handle.viewport.indexLabel('x', index)` | The label of category `index`. |
+| `handle.update()` | Draws the changes on the next frame. |
+
+See [React and the handle](/concepts/react-and-the-handle/) for the handle itself.
+
+## WebGL context loss
+
+When the browser restores a lost WebGL context, the chart rebuilds its GPU resources from the stacked bounds it already holds, and redraws the same bars. You don't need to supply the data again. When the chart unmounts, every texture and program it created is deleted, and the stacked bounds are released.
+
+<Callout type="info">
+  The stacked bar chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The stacked bar chart is built from two exported building blocks: [`createStackTransform`](/api/functions/createStackTransform/), which turns aligned series into lower and upper bounds and keeps them up to date as data streams in, and [`createGlRectRenderer`](/api/functions/createGlRectRenderer/), whose rectangles can take their lower and upper edges from two columns of a store. A custom stacked chart type can combine them the same way.

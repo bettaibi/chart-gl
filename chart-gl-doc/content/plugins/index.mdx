@@ -1,0 +1,22 @@
+import { Callout } from 'nextra/components'
+
+# Plugins
+
+One page per interaction or decoration plugin: zoom, pan, ticks, grid, labels, tooltip, legend, point selection and more. Nothing is installed implicitly: a chart has axes, a grid or titles only when you add those plugins to its `plugins` array.
+
+- [chartTicks](/plugins/chart-ticks/): x and y axes with tick marks and labels, for linear, time and category axes.
+- [chartGrid](/plugins/chart-grid/): grid lines at the tick values, and an optional zero line.
+- [chartLabel](/plugins/chart-label/): axis titles.
+- [chartZoom](/plugins/chart-zoom/): zoom with Ctrl/⌘ + wheel, a trackpad pinch or a touch pinch.
+- [chartPan](/plugins/chart-pan/): pan with a mouse drag or a one-finger touch drag.
+- [chartSelectZoom](/plugins/chart-select-zoom/): drag a rectangle with Ctrl/⌘ held and zoom straight to it.
+- [chartTooltip](/plugins/chart-tooltip/): a panel next to the pointer listing the values under it, on every chart type.
+- [chartLegend](/plugins/chart-legend/): one keyboard-operable toggle per series, category or slice, in a corner of the chart.
+- [chartSelect](/plugins/chart-select/): select points with a box or a lasso on Alt + drag, and read them back as indices.
+- [chartCrosshair](/plugins/chart-crosshair/): dashed guide lines under the pointer, and a marker on each hovered point.
+- [chartRangeSelector](/plugins/chart-range-selector/): select a range with Shift + drag, receive it in data units, and see count, min, max, mean and median per series.
+- [chartRangeHandle](/plugins/chart-range-handle/): two draggable, keyboard-operable handles that define an x-range, with an optional fixed reference interval.
+- [chartEvents](/plugins/chart-events/): dashed vertical lines with names marking x positions, such as deployments or epochs.
+- [chartGroupLabels](/plugins/chart-group-labels/): labelled brackets right of the plot naming y-ranges, such as groups of rows or series.
+
+<Callout type="info">More plugins are being written.</Callout>

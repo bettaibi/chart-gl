@@ -1,0 +1,174 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Writing an interaction plugin
+
+An interaction plugin responds to the end user: drags, touches, hovering and keys. Several built-in plugins share the same plot area: `chartPan`, `chartSelectZoom`, `chartSelect` and `chartRangeSelector` all handle drags there. Your plugin has to share it with them. This guide builds `measureTool`, which measures Δx and Δy between two points with a drag, and shows how it fits in:
+
+- it **claims** its drags, so they never also pan or select;
+- it takes **touch** gestures from the browser only when it needs them;
+- it **snaps** to points through the chart types' own hit testing, so it works on any chart type, custom ones included;
+- it **changes the view** only by asking the viewport.
+
+Read [Writing a custom plugin](/guides/custom-plugin/) first. It covers the factory, the context, drawing in the frame, `update` and the runtime API, which this guide uses without explaining again.
+
+<LiveExample name="guide-interaction-plugin" />
+
+Try each gesture on the chart above. Each one reaches exactly one plugin:
+
+| Gesture | What happens | Plugin |
+|---|---|---|
+| **Shift + drag** | Measures between two points. A ring shows the point the drag will snap to | `measureTool` |
+| **Plain drag** | Pans | `chartPan` |
+| **Ctrl/⌘ + drag** | Zooms to a rectangle | `chartSelectZoom` |
+| **Ctrl/⌘ + wheel** | Zooms | `chartZoom` |
+
+- **Escape** during a measurement abandons it, and a Shift-click clears it.
+- **Zoom to measurement** calls the plugin's runtime API, which asks the viewport for the measured range.
+- With **Measure with one finger** ticked, a one-finger touch drag measures instead of panning.
+
+## 1. Claim drags; don't listen for them
+
+The tempting way to handle a drag is a `pointerdown` listener on `ctx.eventSurface`. It works on its own, but `chartPan` gets the same `pointerdown`, so every measurement would also pan. Plugins can't import each other to agree on who handles what. The chart therefore keeps them apart for you, through **gesture claiming**:
+
+```ts
+ctx.onGesture(
+  { buttons: [0], modifiers: ['shift'], pointerTypes: ['mouse', 'pen'] },
+  { start, move, end, cancel },
+  { signal },
+)
+```
+
+**The condition** says which pointer-downs start your gesture:
+
+- **`buttons`** are `PointerEvent.button` values: 0 is the primary button, and also every touch and pen contact. 1 is the middle button and 2 the secondary one.
+- **`modifiers`** must be held exactly, no others. `[]` means a plain drag, and `'any'` ignores modifiers.
+- **`pointerTypes`** are `'mouse'`, `'pen'` and `'touch'`.
+
+A field left out defaults to primary button, no modifier and any pointer type.
+
+**Claiming.** When a pointer goes down on the plot area, the chart offers it to the plugins one at a time, starting with the **last** plugin in the `plugins` array. The first plugin whose condition matches claims the gesture. From then on:
+
+- `start` runs with the `pointerdown`;
+- the pointer's moves, its release and any cancellation go to your `move`, `end` and `cancel`, and to no other plugin's;
+- the pointer is captured, so the drag keeps its events when it leaves the chart, and `end` always comes.
+
+**`cancel`** runs on a `pointercancel`, or when the pointer capture is lost, as when the browser takes a touch over to scroll. Undo whatever the drag drew provisionally there. `measureTool` drops its half-drawn line.
+
+**Releasing.** Registrations live until the plugin is removed. To change the condition at runtime, pass your own `signal` and abort it, then register again. That's how `measureTool`'s `update` applies a new `gesture` or `touch` option without being reinstalled:
+
+```ts
+let registration: AbortController | undefined
+const register = () => {
+  registration?.abort()
+  registration = new AbortController()
+  ctx.onGesture(options.gesture ?? DEFAULT_GESTURE, handlers, { signal: registration.signal })
+}
+```
+
+Removing the plugin in the middle of a drag releases its claim and the pointer capture. The rest of that drag reaches no plugin.
+
+## 2. Pick a gesture nobody else claims
+
+Two plugins whose conditions overlap don't both get the drag: the one later in the `plugins` array does, and the other never sees it. Choose a default that doesn't overlap the built-in plugins your users are likely to install:
+
+| Plugin | What it takes |
+|---|---|
+| `chartPan` | Plain drags with any mouse button, pens included, and one-finger touch drags |
+| `chartSelectZoom` | Ctrl or ⌘ + primary-button drags, mouse and pen |
+| `chartSelect` | Alt (Option) + primary-button drags, any pointer type |
+| `chartRangeSelector` | Shift + primary-button drags, mouse and pen |
+| `chartZoom` | Ctrl/⌘ + wheel and two-finger pinches. Not pointer drags, so they never collide with a claim |
+| `chartRangeHandle` | Drags on its grips. The grips sit above the plot area and take their own pointer events, so these drags never reach the plot area |
+
+`measureTool` defaults to Shift + drag, which is free in the example. It would collide with a range selector, though, so it takes a `gesture` option. Give your plugin one too, and document its default and what it collides with.
+
+**Passive listeners.** A plugin that only watches the pointer, such as one that clears something on any click, can still add raw listeners to `ctx.eventSurface`, with `{ signal: ctx.signal }`. They see every event, claimed or not. `ctx.isPointerClaimed(pointerId)` tells you whether some plugin owns that pointer's gesture. Never act on a claimed gesture as if it were yours.
+
+## 3. Touch: tell the browser what you handle
+
+On a touch screen, the browser pans and zooms the page by itself unless the page tells it not to, through CSS `touch-action`. Several plugins share the plot area, so none of them writes that property. Each one says which gestures it handles:
+
+```ts
+ctx.setTouchHandling(options.touch ? { panX: true, panY: true } : undefined)
+```
+
+The chart combines every plugin's answer. A gesture any plugin handles is taken from the browser, and the rest still scroll or zoom the page:
+
+- **`panX` and `panY`** are one-finger drags;
+- **`pinchZoom`** is a two-finger pinch.
+
+Browsers read the setting when a touch starts, so set it ahead of time, in `install`, `update` or when the view changes, never in a `pointerdown` listener.
+
+Then claim touches like any other pointer. A touch carries no modifier key, so a gesture that requires one can't start from a finger. `measureTool`'s touch option registers a second condition:
+
+```ts
+if (options.touch) ctx.onGesture({ buttons: [0], modifiers: [], pointerTypes: ['touch'] }, handlers, { signal })
+```
+
+That overlaps `chartPan`'s one-finger pan, so order decides. `measureTool` comes after `chartPan` in the example, so it's asked first and gets the finger, which is why the checkbox says "instead of panning". Take a gesture from the browser only when the user can still do what it did some other way. Otherwise the page can't be scrolled past the chart on a phone.
+
+## 4. Read what's under the pointer from the chart types
+
+Your plugin shouldn't search series data itself: it doesn't know how a chart type lays its points out. Every chart type answers `hitTest`, and the context passes questions on to all of them:
+
+- **`ctx.hitTest(pointer)`** returns every chart type's hits at a position in plot-area pixels, each with its series, index, values, position and distance from the pointer. `measureTool` calls it at the exact `pointerdown` and `pointermove` to snap each end to the nearest point within 12 pixels.
+- **The `hover` event** carries the same hits for the pointer's current position. The chart computes them at most once per frame and shares them with every plugin. Subscribe with `ctx.onChartEvent('hover', listener)` for anything that follows the pointer. `measureTool` uses it for the snap ring, rather than hit-testing on every move.
+
+```ts
+ctx.onChartEvent('hover', (event) => {
+  const nearest = event.hits.find((hit) => hit.distance <= SNAP_DISTANCE)
+  snapPreview = nearest?.position
+  markDirty()
+})
+```
+
+Because both go through the `hitTest` contract, snapping works on a bar chart, a scatter plot or [your own chart type](/guides/custom-chart-type/) without changes.
+
+**Pixels and data.** Hit positions and `hitTest`'s argument are in plot-area pixels, measured from the plot area's top-left corner. The viewport's scales map data to the SVG overlay's pixels, which start at the chart's corner. Add `ctx.layout.plotArea.left` and `top` when going from one to the other:
+
+```ts
+const { left, top } = ctx.layout.plotArea
+const x = Number(scales.x.invert(left + pointer.x)) // a time axis inverts to a Date
+const y = scales.y.invert(top + pointer.y)
+```
+
+## 5. Change the view by asking the viewport
+
+The viewport is the only writer of the scales' domains. Never call `scales.x.domain(…)`: the next frame would overwrite it, and the other plugins would be out of step. Send a request instead:
+
+```ts
+ctx.viewport.request({
+  x: [Math.min(from.x, to.x), Math.max(from.x, to.x)],
+  y: [Math.min(from.y, to.y), Math.max(from.y, to.y)],
+  userInteraction: true,
+})
+```
+
+- **Requests are applied on the next frame.** Several in one frame are applied in order, so a plugin sending one per `pointermove` should work from the domain it last asked for, not the committed one.
+- **The viewport applies its constraints.** Domain bounds, minimum and maximum extents, and aspect locks all apply, so the result may differ from what you asked for. Don't repeat those limits in your plugin.
+- **A domain must keep its direction.** A request that reverses an axis, or gives it zero width, is rejected, so order the two ends as the current domain runs.
+- **`userInteraction: true`** marks the request as coming from the end user. The axes it changes become `fixed`, so a streaming chart stops following, as it does after a pan or a zoom. The handle's `viewport.reset()` returns to the initial view and modes, as the example's **Reset view** does.
+
+One request per change also means the host's `onViewportChange` fires once per change.
+
+## 6. Keys, cancelling and cleanup
+
+- **Escape.** Users expect Escape to abandon a drag. Listen on the document with `{ signal: ctx.signal }`, and act only while your drag is under way, so you never take Escape from the rest of the page.
+- **Clicks.** Decide what a click does. `measureTool` treats a release within 3 pixels of the start as a click, which clears.
+- **Cleanup comes free.** On removal, the chart releases everything subscribed through `ctx`: signals, chart events, gesture claims, touch handling, listeners added with `ctx.signal`, and the plugin's SVG group. Write `dispose` only for things you created elsewhere. If you change the event surface's inline styles during a drag, such as the cursor, save them and put them back when the drag ends.
+
+## Checklist
+
+- Drags are claimed with `ctx.onGesture`, never handled from a raw `pointerdown`.
+- The default gesture doesn't overlap the built-in plugins', and a `gesture` option lets users change it.
+- `cancel` undoes what a drag drew provisionally, and Escape abandons a drag under way.
+- Touch gestures are declared with `ctx.setTouchHandling`, ahead of the touches, and only when needed.
+- Anything about points goes through `ctx.hitTest` or the `hover` event, so the plugin works on every chart type.
+- The view changes only through `ctx.viewport.request`, with `userInteraction: true` for the end user's actions.
+- Every listener outside `ctx` uses `ctx.signal`.
+
+<Callout type="info">
+  The types are [`GestureCondition`](/api/interfaces/GestureCondition/), [`GestureHandlers`](/api/interfaces/GestureHandlers/), [`TouchHandling`](/api/interfaces/TouchHandling/), [`HoverEvent`](/api/interfaces/HoverEvent/), [`Hit`](/api/interfaces/Hit/) and [`ViewportRequest`](/api/interfaces/ViewportRequest/). The whole context is on [`PluginContext`](/api/interfaces/PluginContext/).
+</Callout>

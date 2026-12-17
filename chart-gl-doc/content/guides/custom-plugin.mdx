@@ -1,0 +1,132 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Writing a custom plugin
+
+Everything a chart draws or does comes from a plugin, and your own plugins use the same public API as the built-in ones. This guide builds `thresholdLine`, a decoration that draws a dashed horizontal line at a y value, with a label, and gives the host app a small runtime API.
+
+Read [Plugins](/concepts/plugins/) first for the three kinds of plugin and how the chart reconciles the plugin array.
+
+<LiveExample name="guide-custom-plugin" />
+
+Move the slider: the line moves without the plugin being reinstalled. Zoom and pan: the line follows. Untick **Install thresholdLine**: the line and its listeners go away. **Plugin redraws** counts how often the plugin actually drew: once per change, never while the chart sits still.
+
+## 1. The factory describes, install does the work
+
+A plugin is a plain object, made by a factory function your users call in their plugin array:
+
+```ts
+function thresholdLine<const TName extends string = 'thresholdLine'>(
+  options: ThresholdLineOptions & { readonly name?: TName } = {},
+): FeaturePlugin<TName, ThresholdLineApi, ThresholdLineOptions> {
+  return {
+    name: options.name ?? ('thresholdLine' as TName),
+    type: 'thresholdLine',
+    kind: 'decoration',
+    supportedCoordinates: ['cartesian'],
+    options,
+    install: installThresholdLine,
+  }
+}
+```
+
+- **`name`** identifies the plugin in one chart, and is what `plugin(name)` looks up. Take it from an option, so two of your plugins can live in one chart.
+- **`type`** identifies what the plugin is. The chart uses it to tell a changed plugin from a different one with the same name.
+- **`kind`** is `'decoration'` for something drawn over the chart, `'interaction'` for something that responds to input, and `'chart-type'` for something that draws series. Chart types have more to implement: see [the custom chart type guide](/guides/custom-chart-type/).
+- **`supportedCoordinates`** says where it works. This plugin needs a y scale, so it's Cartesian only, and the chart rejects it on a polar chart with `UNSUPPORTED_COORDINATES`.
+- **`options`** holds everything that configures it. The chart compares them to decide whether anything changed.
+
+The factory itself does nothing else: no DOM, no listeners, no GPU. Users call it on every render, so it must be cheap and free of side effects. The work happens in `install`, once, when a chart adds the plugin. The types are [`FeaturePlugin`](/api/interfaces/FeaturePlugin/) and [`PluginInstance`](/api/interfaces/PluginInstance/).
+
+## 2. Install: what the context gives you
+
+`install(ctx, options)` receives a [`PluginContext`](/api/interfaces/PluginContext/) and the options. The context is the plugin's whole view of the chart:
+
+| Member | What it's for |
+|---|---|
+| `svgGroup` | An SVG group of your own, for axes, lines and labels. Removed with the plugin |
+| `htmlContainer` | An HTML element of your own, for panels such as a tooltip. Removed with the plugin |
+| `requestGpu()` | The chart's WebGL2 context, created on first request. See [the custom chart type guide](/guides/custom-chart-type/) |
+| `viewport` | The committed scales and state, and requests to change the view |
+| `layout` | The chart's size and its plot area, in CSS pixels |
+| `theme` | The resolved theme. Use it for every colour you don't take from an option |
+| `on(signal, listener)` | The chart's signals: `frame`, `viewport`, `resize`, `data`, `theme`, `legenditems`, `dispose` |
+| `getSeries(id)`, `listSeries()`, `drawnSeries()` | The series and their stores, read-only |
+| `requestUpdate()` | Schedules a frame |
+| `reportError(error)` | Reports a failure through the chart's `onError` |
+
+Read options from `install`'s argument, and later from `update`'s, never from the factory's closure: the closure holds the options of the render that created the definition, which may not be the latest.
+
+## 3. Draw in the frame, only when something changed
+
+The chart runs one frame loop. A plugin draws in its `frame` listener, after the view for that frame has been committed, so every plugin draws from the same scales. Redrawing on every frame wastes work, so the plugin marks itself dirty when something it depends on changes, and draws only then:
+
+```ts
+let isDirty = true
+const markDirty = () => {
+  isDirty = true
+}
+ctx.on('viewport', markDirty)
+ctx.on('resize', markDirty)
+ctx.on('theme', markDirty)
+ctx.on('frame', () => {
+  if (!isDirty) return
+  isDirty = false
+  draw()
+})
+ctx.requestUpdate()
+```
+
+`draw()` reads `ctx.viewport.scales.y` to turn the threshold into a pixel position, and `ctx.layout.plotArea` for where the plot starts and ends. The scales are read-only: to change the view, send the viewport a request.
+
+**Subscriptions release themselves.** Everything subscribed through `ctx.on` is released when the plugin is removed, through `ctx.signal`, an `AbortSignal`. Pass `{ signal: ctx.signal }` to your own `addEventListener` calls and they're released too. Most plugins need no `dispose` at all.
+
+## 4. Options and update
+
+When the host re-renders with new options, the chart compares them with the ones in effect, one level deep. Equal options do nothing. Changed options call your instance's `update(options)`:
+
+```ts
+return {
+  update(next) {
+    options = next
+    markDirty()
+    ctx.requestUpdate()
+  },
+}
+```
+
+Without `update`, the chart disposes and reinstalls the plugin on every change, which is correct but slower. Two functions always compare equal, so an inline callback such as `onDraw` isn't a change: the plugin calls the newest one.
+
+## 5. A runtime API
+
+Return an `api` from `install`, and the host app reaches it through the handle's `plugin(name)`:
+
+```ts
+api: {
+  countAbove(seriesId) {
+    const store = ctx.getSeries(seriesId)?.store
+    if (store?.kind !== 'columns') return 0
+    let count = 0
+    for (const y of store.y[0]) if (y > (options.value ?? 0)) count++
+    return count
+  },
+},
+```
+
+```tsx
+const count = chartRef.current?.plugin('limit')?.countAbove('latency')
+```
+
+`plugin(name)` returns `undefined` while the plugin isn't installed. When the handle's type knows the plugin array, `plugin(name)` is typed: declare the array as a module constant with `as const` and type the ref as `ChartGLHandle<typeof PLUGINS>`. See [React and the imperative API](/concepts/react-and-the-handle/).
+
+## Rules worth keeping
+
+- **Text is text.** Put labels and any user-supplied string into the DOM with `.text()` or `textContent`, never `.html()` or `innerHTML`. Labels come from data, and data can contain markup.
+- **Errors are reported, not thrown away.** If your plugin's code throws, in `install`, `update`, a listener or `dispose`, the chart catches it and reports `PLUGIN_FAILED` through `onError`, with your error as its `cause`, and keeps the other plugins working. For a failure you detect yourself, call `ctx.reportError`.
+- **No React in a plugin.** Plugins run outside React, in the chart's frame loop. Talk to the host through options, callbacks and the runtime API.
+- **No timers of your own for drawing.** Use `requestUpdate()` and draw in the frame, so your drawing lines up with every other plugin's.
+
+<Callout type="info">
+  None of the built-in plugins needs a runtime API yet, so `plugin(name)` is mainly for your own plugins today.
+</Callout>

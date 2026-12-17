@@ -1,0 +1,99 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Errors, WebGL and context loss
+
+chart-gl throws and reports one error type, [`ChartGLError`](/api/classes/ChartGLError/). Branch on its `code`, never on its message: the code is stable across releases, and the message is for people. Messages name the series, store or plugin involved, and never contain your data values or labels.
+
+## Thrown, or reported through onError
+
+There are two ways an error reaches you.
+
+- **Thrown**, where you called something wrong: a store operation given columns of unequal length, a series id that's already in use. Catch these where you make the call.
+- **Reported through `onError`**, where the chart hit a problem while running and carried on in a defined state: the GPU failed, the data didn't fit, the context was lost, a plugin threw. Without an `onError` prop, development builds log these to the console and production builds stay silent.
+
+```tsx
+<ChartGL
+  plugins={plugins}
+  series={series}
+  onError={(error) => {
+    if (error.code === 'CONTEXT_LOST') showBanner('The chart is recovering')
+    else reportToMonitoring(error.code, error.message)
+  }}
+/>
+```
+
+The same errors are available as the `error` event, through `handle.on('error', …)`.
+
+## Development checks
+
+**Mistakes in how a chart is configured throw in development builds and are reported in production builds.** A plugin array with two plugins of the same name, a malformed plugin, chart types that don't share a coordinate system, or a plugin that can't work in the chart's coordinate system: in development the chart throws before applying the array, so the mistake can't be missed, and React shows it the way it shows any error thrown while rendering. In production the chart skips the offending plugin, keeps everything else working, and reports the error through `onError`.
+
+Development builds also check things production builds don't pay for, such as a scale domain changed directly instead of through the viewport (`SCALE_DOMAIN_MUTATED`) and a theme property that isn't a valid colour. Which build you get follows `process.env.NODE_ENV`, which your bundler sets.
+
+This site is a production build, so the example below shows the production behaviour. The chart is a [pie chart](/charts/pie-chart/), so it's polar. Each button adds a plugin that can't work on a polar chart. The chart rejects it, keeps drawing the pie, and `onError` lists what happened.
+
+<LiveExample name="concept-errors-report" />
+
+<Callout type="info">
+  The chart reports a rejected plugin each time it receives a new plugin array that still holds it. The example memoises its array, so re-rendering to show an error doesn't report the error again. Don't leave a rejected plugin in place: remove it, as **Remove the mistake** does.
+</Callout>
+
+## Error codes
+
+| Code | What happened | How you get it |
+|---|---|---|
+| `INVALID_DATA` | Data, a data operation or an option was rejected: columns of unequal length, an out-of-order batch on an ordered store, a duplicate series id, a negative padding | Thrown |
+| `CHART_DISPOSED` | A chart or series method was called after the chart was disposed | Thrown in development; ignored in production |
+| `PLUGIN_NAME_CONFLICT` | Two plugins in one array share a name | Thrown in development; reported in production |
+| `INVALID_PLUGIN` | A plugin definition is malformed, or a chart-type plugin lacks `hitTest` or `legendItems` | Thrown in development; reported in production |
+| `PLUGIN_FAILED` | A plugin's own code threw. The original error is the `cause` | Reported |
+| `COORDINATE_CONFLICT` | The chart-type plugins don't agree on a coordinate system, or a polar chart has more than one | Thrown in development; reported in production |
+| `UNSUPPORTED_COORDINATES` | A plugin doesn't support the chart's coordinate system, such as zoom on a polar chart | Thrown in development; reported in production |
+| `SCALE_DOMAIN_MUTATED` | A viewport scale's domain was changed directly | Development only |
+| `WEBGL2_UNAVAILABLE` | A plugin needed WebGL2 and the browser or device can't provide it | Reported, once per chart |
+| `CONTEXT_LOST` | The browser dropped the chart's WebGL context | Reported, once per loss |
+| `DATA_TOO_LARGE` | Data exceeds a GPU limit, such as the maximum texture size, or the GPU ran out of memory | Reported |
+| `WEBGL_ERROR` | A shader didn't compile, a program didn't link, or WebGL reported an error after a frame. Most of these are checked only with the `debugWebGL` prop on | Reported |
+
+The full descriptions are on [`ChartGLErrorCode`](/api/type-aliases/ChartGLErrorCode/). Later releases may add codes, so give a `switch` over them a default branch.
+
+## WebGL2 and the fallback
+
+Charts that draw on the GPU, such as the [line chart](/charts/line-chart/), need WebGL2, which every current desktop and mobile browser supports. Charts drawn in SVG only don't need it, and never create a WebGL context.
+
+When a plugin needs WebGL2 and the browser can't provide it, `onError` receives `WEBGL2_UNAVAILABLE`, the chart is disposed, and the `fallback` prop shows in its place:
+
+```tsx
+<ChartGL
+  plugins={plugins}
+  series={series}
+  fallback={<p>This chart needs WebGL2, which this browser doesn't provide.</p>}
+/>
+```
+
+The fallback stays for the component's lifetime, and the handle is `null` from then on. To try again, for example after the user changed a browser setting, remount the chart by changing its `key`.
+
+## Context loss
+
+The browser can take a chart's WebGL context away at any time: after a graphics driver reset, or when the page has more live contexts than the browser allows. The chart then enters the `context-lost` state ([`ChartState`](/api/type-aliases/ChartState/)): GPU drawing pauses, while data operations, `update()` and plugins that draw in SVG or HTML keep working. You get the `contextlost` event, then `onError` with `CONTEXT_LOST`.
+
+When the browser gives the context back, every GPU plugin rebuilds what it had on the GPU from the data stores, which always hold the authoritative copy of your data, and the chart redraws. You get the `contextrestored` event. Data you appended during the loss shows from that frame. You don't need to do anything to recover, but the browser may never restore the context, so tell the user if the chart stays blank.
+
+The example simulates a loss with the browser's `WEBGL_lose_context` extension, which exists for testing. It reaches the chart's GPU through a small custom plugin whose runtime API the buttons call. Lose the context, append points while it's lost, then restore it: the chart comes back with the new points.
+
+<LiveExample name="concept-context-loss" />
+
+## How many charts a page can hold
+
+Each chart that draws on the GPU holds one WebGL context, shared by all of its plugins. Browsers limit how many contexts a page may have alive at once. Chromium allows 16 and drops the oldest when a page creates more, and other browsers have similar limits.
+
+For a dashboard with many charts:
+
+- **Count only GPU charts.** Charts drawn in SVG only hold no context.
+- **Unmount charts that aren't visible**, such as charts in a closed tab or scrolled far away. Unmounting disposes the chart and releases its context.
+- **Put more series in fewer charts** where it fits: one chart with five series costs one context, five charts cost five.
+- **Handle `CONTEXT_LOST` anyway.** It's how you'll find out the page went over the limit.
+
+The [performance guide](/guides/performance/) covers budgeting for large dashboards.

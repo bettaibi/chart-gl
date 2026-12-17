@@ -1,0 +1,87 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Line chart
+
+`lineChart()` draws series of ordered x/y points as lines, steps or points on the GPU. It handles millions of points per chart, and live data streamed into them.
+Every option is listed in the generated [`LineChartOptions` reference](/api/interfaces/LineChartOptions/), and the factory in [`lineChart`](/api/functions/lineChart/).
+
+## A minimal line chart
+
+Pass `lineChart()` in `plugins` and your data in `series`. Each series is drawn in its own `color`, or in the theme's palette colour for its position when it has none.
+
+<LiveExample name="line-chart-minimal" />
+
+The chart has no axes, grid, tooltip or legend here, because nothing is installed implicitly: those are separate plugins, such as [chartTicks](/plugins/chart-ticks/) and [chartGrid](/plugins/chart-grid/).
+
+## Data
+
+The line chart draws every series that holds a columns store, or only the series listed in its `series` option. It draws the `x` column against the first `y` column.
+
+- **x must be ascending** (non-decreasing; equal neighbours are allowed). Only the points in view are drawn, and they're found by binary search on x.
+- **y must be finite.** `NaN`, `Infinity` and `-Infinity` aren't drawn as gaps.
+- **Typed arrays are adopted by reference, not copied.** The chart keeps the very `Float64Array` and `Float32Array` you pass, so 10 million points cost no second copy. **Don't mutate an array after passing it in.** Change data only through the chart: `handle.series(id).append()`, `prepend()`, `trimHead()`, `trimTail()` or `replace()`. Writing into an adopted array is unsupported, and what the chart draws afterwards is undefined.
+- An array of `{ x, y }` objects is accepted too. It's copied once into typed columns.
+
+In development builds, the line chart checks each series' points when they arrive. A series whose x decreases, or whose y holds a non-finite value, isn't drawn. The chart reports a `ChartGLError` with code `INVALID_DATA` through `onError`. The message names the series id and the index of the first bad point, never the values. Other series keep drawing. Once the bad points are trimmed or the data is replaced, the series is drawn again.
+
+Production builds skip these per-point checks, as they skip every per-point check. Out-of-order x or non-finite y then draws incorrectly, but nothing throws.
+
+x values are drawn relative to an origin the store picks near the middle of the data. Large values such as epoch milliseconds therefore keep their precision on the GPU when you zoom into a short window.
+
+## Line types
+
+| `lineType` | What it draws |
+|---|---|
+| `'line'` (default) | A continuous line, `lineWidth` CSS pixels wide at any pixel ratio. |
+| `'step'` | Horizontal then vertical segments. `stepLocation` places each vertical transition within its interval: `0` at the interval's first point, `0.5` halfway, `1` (default) at the next point. |
+| `'native-line'` | The GPU's own line primitive. Most platforms draw it 1 device pixel wide whatever `lineWidth` says, so use `'line'` for wider lines. |
+| `'native-point'` | One square point per data point, `lineWidth` CSS pixels across, with no connecting line. |
+
+A series with fewer than two points draws nothing, except with `'native-point'`, where a one-point series draws its point.
+
+`lineType`, `lineWidth` (default `1`) and `stepLocation` (default `1`) apply to the whole chart. `seriesOptions` overrides any of them for single series, keyed by series id:
+
+```tsx
+lineChart({
+  lineWidth: 2,
+  seriesOptions: {
+    threshold: { lineType: 'step', stepLocation: 0.5 },
+    samples: { lineType: 'native-point', lineWidth: 4 },
+  },
+})
+```
+
+Changing these options, a series' colour or its visibility never uploads data again. The lines are redrawn on the next frame. Drag the slider below to see it.
+
+<LiveExample name="line-chart-types" />
+
+## Streaming
+
+Stream points through the chart's handle, never through the `series` prop. Calls on the handle don't render React, so the host component doesn't re-render either.
+
+With the viewport's x axis in `follow` mode, the view keeps its width and moves with the newest points. Appending uploads only the new points, and `trimHead` keeps a sliding window of the last `KEEP` points in memory.
+
+<LiveExample name="line-chart-streaming" />
+
+## Hover and legend
+
+The line chart implements the two contracts the tooltip, crosshair and legend plugins read:
+
+- **`hitTest`**: for each visible series, the point nearest the pointer in x, found by binary search. It gives the point's index, its `x` and `y` values, its position and its distance from the pointer in pixels. A series whose nearest point lies outside the plot area gives no hit, and so does a hidden one.
+- **`legendItems`**: one item per series it draws, with its name, colour and visibility, and a `toggle` that shows or hides the series.
+
+Without such plugins installed, the hover data is still available through `ChartGL`'s `onHover` callback.
+
+## WebGL context loss
+
+Browsers can drop a page's WebGL context, after a GPU driver reset or when a page holds too many charts. When the context comes back, the line chart redraws everything from its data. You don't need to supply the data again.
+
+<Callout type="info">
+  The line chart needs WebGL2. Without it, `ChartGL` reports `WEBGL2_UNAVAILABLE` through `onError` and shows its `fallback` content, if you gave it one.
+</Callout>
+
+## Custom chart types
+
+The line chart draws through `createGlLineRenderer`, a building block exported for custom chart-type plugins. It uploads columns stores into GPU textures incrementally, draws the visible range with any of the four line types, and rebuilds itself after a context loss. See [`createGlLineRenderer`](/api/functions/createGlLineRenderer/) and [`GlLineRenderer`](/api/interfaces/GlLineRenderer/).

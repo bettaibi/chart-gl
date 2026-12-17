@@ -1,0 +1,158 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Nucleotide logo chart
+
+`nucleotideLogoChart()` draws a sequence logo. At each position of a DNA sequence, the letters A, C, G and T are stacked as glyphs whose heights are their scores: positive scores above the baseline, negative ones hanging below it, upside down. Use it to show which bases matter at each position, for example in a sensitivity scan.
+Every option is listed in the generated [`NucleotideLogoChartOptions` reference](/api/interfaces/NucleotideLogoChartOptions/), the factory in [`nucleotideLogoChart`](/api/functions/nucleotideLogoChart/), and the tooltip's options in [`NucleotideTooltipOptions`](/api/interfaces/NucleotideTooltipOptions/).
+
+Letters are vector glyphs drawn in SVG, not on the GPU. A chart whose plugins are `nucleotideLogoChart`, `chartTicks`, `chartZoom`, `chartPan` and `chartTooltip` creates no WebGL context, so it doesn't count against the browser's limit on live WebGL contexts.
+
+## A sensitivity scan
+
+The example below is a synthetic mutagenesis scan of a 2,000-base sequence: at each position, how much a model's score changes when the reference base is replaced by each of the other three. It starts on the first motif. Hold Ctrl or Command and scroll, or pinch, to zoom; drag to pan along the sequence. Hover a position to read its scores, and use the legend to hide letters.
+
+<LiveExample name="nucleotide-logo-chart-scan" />
+
+**Whole sequence** zooms out to all 2,000 positions. There, a letter would be narrower than 2 pixels, so the chart draws no letters at all and the plot is empty. Zoom in, or pick a motif, and the letters come back.
+
+## Data
+
+The chart draws one series whose data is a columns store, made with [`createColumnsStore`](/api/functions/createColumnsStore/): an `x` column of positions, and four value columns in A, C, G, T order.
+
+```tsx
+import { ChartGL, chartTicks, chartTooltip, createColumnsStore, nucleotideLogoChart, nucleotideTooltipContent } from 'chart-gl';
+
+const scan = createColumnsStore(
+  {
+    x: Float64Array.of(1, 2, 3),
+    //                A                           C                         G                          T
+    y: [Float32Array.of(0.4, 0, -0.1), Float32Array.of(0.1, 0, 0), Float32Array.of(0, 0, 0), Float32Array.of(0, -0.3, -0.3)],
+  },
+  { ordered: true },
+);
+
+<ChartGL
+  plugins={[nucleotideLogoChart(), chartTicks(), chartTooltip({ content: nucleotideTooltipContent() })]}
+  series={[{ id: 'scan', name: 'Sensitivity scan', data: scan }]}
+/>
+```
+
+- **Positions are whole numbers, in ascending order.** Each position is one unit of x wide, and a letter is centred on its position. Gaps are allowed: a missing position draws nothing.
+- **A value of 0, `NaN` or `Infinity` means no letter** at that position, as for a scan's reference base.
+- **Positions that aren't ascending are rejected** with `ChartGLError('INVALID_DATA')`. With `{ ordered: true }`, as above, the store throws when it's created. A series given as plain `{ x, y }` columns is checked by the chart instead: development builds report the error through `onError`, and the series isn't drawn.
+- **One series.** A second series with four value columns is reported as `INVALID_DATA` and ignored. Restrict the chart to one with its `series` option.
+- **Letters other than A, C, G and T,** such as RNA's U or IUPAC ambiguity codes, aren't supported.
+
+### Converting the per-letter shape
+
+time-chart's `NucleotideChart` took one list of `[position, score]` pairs per letter, leaving out each position's reference base. Merge the lists into shared positions with one column per letter; a letter missing at a position gets 0:
+
+```ts
+import { createColumnsStore } from 'chart-gl';
+
+type Letter = 'A' | 'C' | 'G' | 'T';
+type LegacyScan = Partial<Record<Letter, [number, number][]>>;
+
+const LETTERS: Letter[] = ['A', 'C', 'G', 'T'];
+
+function toColumnsStore(scan: LegacyScan) {
+  const positions = new Set<number>();
+  for (const letter of LETTERS) for (const [position] of scan[letter] ?? []) positions.add(position);
+  const x = Float64Array.from([...positions].sort((a, b) => a - b));
+  const row = new Map<number, number>();
+  x.forEach((position, index) => row.set(position, index));
+  // Zero-filled: 0 means "no letter here".
+  const y = LETTERS.map((letter) => {
+    const column = new Float32Array(x.length);
+    for (const [position, score] of scan[letter] ?? []) column[row.get(position)!] = score;
+    return column;
+  });
+  return createColumnsStore({ x, y }, { ordered: true });
+}
+```
+
+## Stacking
+
+At each position, letters with positive scores stack upwards from the baseline, 0, ordered by size, so the smallest sits on the baseline and the largest on top. Letters with negative scores hang below the baseline in the same order, drawn upside down. A position with A = 0.4 and C = 0.1 draws C on the baseline and A above it; one with A = −0.1 and T = −0.3 hangs A just below the baseline and T below A.
+
+Each letter is as tall as its score on the y axis, and as wide as one position less `horizontalPadding`. The glyph is stretched to that box, so letters stay sharp at any zoom.
+
+| Option | What it sets | Default |
+|---|---|---|
+| `letterColors` | Colours for any of the letters, such as `{ G: '#B8860B' }`. The others keep their defaults | A `#2ECC71`, C `#3498DB`, G `#F1C40F`, T `#E74C3C` |
+| `minLetterWidth` | The narrowest a letter may be, in pixels. Below it, no letters are drawn at all | `2` |
+| `minLetterHeight` | The shortest a letter may be, in pixels. A shorter letter is skipped | `1` |
+| `fontFamily` | The letters' font. They're drawn bold | `'Arial, Helvetica, sans-serif'` |
+| `horizontalPadding` | The gap between neighbouring letters, as a fraction of a position | `0.05` |
+| `guideLine` | Whether a dashed vertical line marks the hovered position | `true` |
+| `guideLineColor` | The guide line's colour | The theme's `--chartgl-axis-color` |
+
+`letterColors` is the only source of letter colour: the glyphs, the legend swatches and the tooltip rows all use it. A series' own `color` isn't used.
+
+## Zooming and the level of detail
+
+Only the positions in view, plus one on each side, are laid out, so letters at the edges are drawn and cut off at the plot area's edge. When a letter would be narrower than `minLetterWidth`, nothing is drawn: zoomed out over a long sequence, no letter exists in the DOM, so even a million-position sequence stays responsive. A letter shorter than `minLetterHeight` is skipped, and the other letters at its position stay where they are.
+
+Add [`chartZoom`](/plugins/chart-zoom/) and [`chartPan`](/plugins/chart-pan/) with `y: false` to move along the sequence only. To stop zooming in past two positions, as time-chart's wrapper did with `minDomainExtent: 2`, set the x axis' `minExtent` in the [viewport](/concepts/viewport/):
+
+```tsx
+<ChartGL
+  plugins={[nucleotideLogoChart(), chartTicks(), chartZoom({ y: false }), chartPan({ y: false })]}
+  series={series}
+  viewport={{ x: { minExtent: 2 } }}
+/>
+```
+
+In `auto` mode the y axis covers the tallest positive stack and the deepest negative stack of the letters shown, and always includes 0, so the baseline and every whole stack stay in view. It follows the letters you hide in the legend. The x axis covers the first to the last position, with half a position to spare on each side so the end letters show in full.
+
+## Tooltip and guide line
+
+The nucleotide tooltip is a content function for [`chartTooltip`](/plugins/chart-tooltip/): pass it as `content`.
+
+```tsx
+chartTooltip({ content: nucleotideTooltipContent() })
+```
+
+Hovering a position then shows:
+
+- a header with "Position" and the position, such as "1,234";
+- one row per letter shown, in A, C, G, T order: the letter in its colour, and its score with five decimals, such as "0.01235" or "-0.50000";
+- "ref", in italics, for a letter with no score at that position.
+
+Letters hidden in the legend have no row. Hovering a position the data doesn't have shows every letter as "ref". A dashed vertical guide line marks the hovered position across the plot area. Both disappear when the pointer leaves the plot area or goes beyond the visible positions.
+
+| Tooltip option | What it sets | Default |
+|---|---|---|
+| `positionLabel` | The header's label | `'Position'` |
+| `positionFormat` | Formats the position | `(position) => Math.round(position).toLocaleString()` |
+| `valueFormat` | Formats a letter's score; it also receives the letter | `(value) => value.toFixed(5)` |
+| `referenceLabel` | What a letter with no score shows | `'ref'` |
+| `plugin` | The name of the logo plugin, if you renamed it | `'nucleotideLogoChart'` |
+
+The panel's placement, background, border and font belong to `chartTooltip` and follow the [theme](/concepts/theming/). Every label and formatted value is rendered as text, never as HTML.
+
+**`hitTest`** returns one hit per letter shown at the whole position nearest the pointer: `label` is the letter, `color` its colour, `values.x` the position and `values.value` its score. A letter with no score has no `values.value`. `index` is the position's index in the store, or -1 for a position the data doesn't have. Without `content`, the default tooltip shows those hits as rows.
+
+## Legend
+
+[`chartLegend`](/plugins/chart-legend/) lists the four letters with their colours. Click a letter, or focus it and press Enter or Space, to hide or show it. A hidden letter disappears everywhere, and the letters stacked above it move down to close the gap. Your data never changes.
+
+## Runtime API
+
+`nucleotideLogoChart` has no API of its own on the handle: `handle.plugin('nucleotideLogoChart')` returns `undefined`. Change it by passing new options, and change its data through the series:
+
+| Call | What it does |
+|---|---|
+| `handle.series(id).replace(store)` | Replaces the scan. The logo is drawn again on the next frame. |
+| `handle.viewport.request({ x: [from, to] })` | Shows a range of positions, as the example's buttons do. |
+| `handle.series(id).setStyle({ visible })` | Hides or shows the whole logo. |
+
+<Callout type="info">
+  When the plugin is removed, or the chart unmounts, every element and listener the logo created is removed with it: the letters, their glyph definitions, the clipping area and the guide line.
+</Callout>
+
+## Custom chart types
+
+The logo draws with an exported building block, [`createSvgGlyphRenderer`](/api/functions/createSvgGlyphRenderer/). It draws text glyphs, each stretched to its own box and coloured on its own, optionally upside down, in the SVG group your plugin gets from the chart, clipped to the bounds you give it. Each glyph shape is defined once and reused, and its element ids are unique to the renderer, so two charts on one page never clash. It sets colours through CSSOM and text as text, and never creates a WebGL context or a canvas. Keep the number of glyphs bounded, as the logo's level of detail does.

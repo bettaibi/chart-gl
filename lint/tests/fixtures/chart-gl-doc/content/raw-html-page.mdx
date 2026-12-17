@@ -1,0 +1,9 @@
+// expect: no-restricted-syntax
+// message: dangerouslySetInnerHTML is not allowed
+
+# A page that renders raw HTML from its body
+
+<div
+  className="note"
+  dangerouslySetInnerHTML={{ __html: '<b>raw</b>' }}
+/>

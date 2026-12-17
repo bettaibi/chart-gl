@@ -1,0 +1,76 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartRangeSelector
+
+`chartRangeSelector()` lets the end user hold **Shift** and drag a box over the plot. Your app receives the box's range in data units through `onRangeSelected`, and a panel shows the point count, min, max, mean and median of each visible series inside the box.
+Every option is listed in the generated [`ChartRangeSelectorOptions` reference](/api/interfaces/ChartRangeSelectorOptions/), the runtime API in [`ChartRangeSelectorApi`](/api/interfaces/ChartRangeSelectorApi/), the callback's argument in [`SelectedRange`](/api/interfaces/SelectedRange/), and the factory in [`chartRangeSelector`](/api/functions/chartRangeSelector/).
+
+## Selecting a range with panning on
+
+Hold **Shift** and drag over the chart below. When you release, the rectangle stays, the statistics panel opens in the top-left corner, and the page logs what `onRangeSelected` received. A plain drag still pans, and Ctrl/⌘ + wheel still zooms: the rectangle stays on the same data as the view moves. Untick **Show statistics** to hide the panel without losing the selection, and use **Clear selection** to call the runtime API's `reset()`.
+
+<LiveExample name="chart-range-selector-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `onRangeSelected` | none | Called with `{ xMin, xMax, yMin, yMax }` when a selection completes. |
+| `showStatistics` | `true` | Opens the statistics panel when a selection completes. |
+| `brushColor` | `'#4285f4'` | The rectangle's fill and dashed outline colour, any CSS colour. |
+| `brushOpacity` | `0.2` | The opacity of the rectangle's fill, from 0 to 1. |
+| `name` | `'chartRangeSelector'` | The name the plugin is installed under, for `handle.plugin(name)`. |
+
+## The gesture
+
+- **Starting.** Hold Shift and press the primary mouse button inside the plot area. A translucent, dash-outlined rectangle follows the pointer from where you pressed.
+- **Completing.** Release the button with Shift still held. The rectangle stays in place and `onRangeSelected` is called.
+- **Cancelling.** Releasing Shift, releasing the button without Shift, or moving the pointer out of the plot area cancels the drag. The rectangle goes, and `onRangeSelected` isn't called.
+- **Clearing.** A Shift-click, a release less than 5 pixels from where you pressed both across and down, clears the selection and the panel. `onRangeSelected` isn't called.
+
+Starting a new selection replaces the previous one. Selection is a pointer gesture: there's no keyboard equivalent in this version.
+
+## What `onRangeSelected` receives
+
+```ts
+interface SelectedRange {
+  xMin: number
+  xMax: number
+  yMin: number
+  yMax: number
+}
+```
+
+The values are the data values under the rectangle's left, right, bottom and top edges, read through the chart's scales: the same values the axes show. They're ordered, `xMin ≤ xMax` and `yMin ≤ yMax`, whichever way you dragged. On a `time` axis, x values are epoch milliseconds. The rectangle is drawn exactly under the pointer, so what you see is what's reported.
+
+## The statistics panel
+
+The panel shows a **Range Statistics** title, the X and Y ranges to 2 decimals, and then, for each visible series with at least one point inside the box on both axes, its name in the series colour followed by **Points**, **Min**, **Max**, **Mean** and **Median** of y, to 4 decimals. It scrolls when it doesn't fit.
+
+- **Which series.** Only visible series take part: hide one in the legend and it's left out of the next selection. Series held as columns with `x` and `y` take part; matrix and records series, such as heatmaps and pie data, don't. On stacked charts, statistics use each series' own y values, not the stacked totals.
+- **Which points.** Points whose x and y both lie in the box, edges included. Points with a non-finite y are left out.
+- **Empty boxes.** When no series has a point inside, `onRangeSelected` is still called and the panel stays hidden.
+- **When.** Statistics are computed once, when the selection completes. They stay as computed if series change afterwards, until the next selection or `reset()`.
+- **Scale.** Every value is exact, the median included. Points in the box's x range are found by binary search in ordered series and by a single scan in others, and the median is selected in linear time, so a box over ten million points takes a fraction of a second without freezing the page.
+
+Series names are rendered as text: a series named `<b>Loss</b>` shows those eleven characters.
+
+## Runtime API
+
+`handle.plugin('chartRangeSelector')` returns a [`ChartRangeSelectorApi`](/api/interfaces/ChartRangeSelectorApi/):
+
+| Method | What it does |
+|---|---|
+| `reset()` | Clears the rectangle and the panel, and cancels a selection under way. `onRangeSelected` isn't called. |
+
+## Coexisting with other gestures
+
+The range selector claims Shift + primary-button drags through the chart's gesture arbiter. [`chartPan`](/plugins/chart-pan/) takes plain drags and [`chartSelect`](/plugins/chart-select/) takes Alt + drags by default, so with all three installed each drag reaches exactly one of them: a Shift-drag never pans. Touch contacts carry no modifier key, so a selection can't start from a touch screen.
+
+## Theme
+
+The rectangle's colours come from `brushColor` and `brushOpacity`. The panel takes the theme's overlay colours, `--chartgl-overlay-background`, `--chartgl-overlay-border-color` and `--chartgl-overlay-text-color`, and its font from `--chartgl-font-family` and `--chartgl-font-size`. After changing these properties, call the chart handle's `refreshTheme()`. Host CSS can style the panel through the shadow parts `range-statistics`, `range-statistics-title`, `range-statistics-ranges`, `range-statistics-series`, `range-statistics-name` and `range-statistics-values`, for example `.my-chart::part(range-statistics) { max-width: 360px; }`.
+
+<Callout type="info">
+  `chartRangeSelector` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

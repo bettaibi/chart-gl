@@ -1,0 +1,14 @@
+{
+  "name": "learnhub-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90" }],
+  "vars": { "APP_ORIGIN": "http://localhost:5173" },
+  "env": {
+    "production": {
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0f9e8d7c6b5a49382716051f2e3d4c5b" }],
+      "vars": { "APP_ORIGIN": "https://app.learnhub.example" }
+    }
+  }
+}

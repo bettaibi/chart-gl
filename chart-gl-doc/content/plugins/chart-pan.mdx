@@ -1,0 +1,47 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartPan
+
+`chartPan()` drags a Cartesian chart's view: with the mouse, by default with any button, or with one finger on a touch screen. The data under the pointer follows it. Pair it with [`chartZoom`](/plugins/chart-zoom/) to zoom as well.
+Every option is listed in the generated [`ChartPanOptions` reference](/api/interfaces/ChartPanOptions/), and the factory in [`chartPan`](/api/functions/chartPan/).
+
+## Panning a million points
+
+The chart starts on the first 5% of a million points. Drag it around, and zoom with Ctrl/⌘ + wheel. The controls call the plugin's `update`: nothing is reinstalled.
+
+<LiveExample name="chart-pan-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `x`, `y` | `true` | Whether dragging moves each axis. |
+| `mouseButtons` | `'any'` | The `PointerEvent.button` values that start a pan, such as `[0]` for the primary button only, or `'any'`. |
+| `minTouches` | `1` | How many fingers a touch pan needs. With `2`, one finger scrolls the page and two move the chart. |
+
+## Dragging
+
+While a drag is under way, the cursor shows `grabbing`. The pointer is captured, so the pan keeps following the pointer when it leaves the chart, until the button is released. Text selection is off over the plot area while the plugin is installed.
+
+With the default `mouseButtons: 'any'`, a right-button drag pans too, and the browser may also open its context menu. Pass `mouseButtons: [0]` to pan with the primary button only.
+
+## Modified drags belong to other plugins
+
+Only plain drags pan. With Shift, Alt, Ctrl or ⌘ held, the drag is left for other plugins, such as a range selector on Shift + drag. A drag another plugin has claimed, such as one on a range-handle grip, never pans.
+
+## Touch
+
+- **One finger** pans every enabled axis.
+- **Two fingers** are a pinch. `chartZoom` zooms the axis the fingers are more spread along, and `chartPan` moves the other axis with the fingers' centre.
+
+Where the chart can still move along an axis, the plugin takes one-finger panning along it from the browser. Where it can't, as on an axis that fits all its data, the page scrolls natively instead. A chart showing all its data therefore doesn't trap the page's scrolling.
+
+## The viewport has the last word
+
+The plugin never changes a scale. It asks the viewport for a new domain, and the viewport applies its domain bounds, extent limits and aspect lock, so a pan stops at a bound. With the default data-tracking bounds, you can't pan past the data.
+
+The first pan puts both axes in `fixed` mode. A streaming chart in `follow` mode stops scrolling, and stays where the user left it while new points arrive. Call `viewport.reset()` on the chart's handle to return to the initial view and modes, as the **Reset view** button above does.
+
+<Callout type="info">
+  `chartPan` supports Cartesian charts only. On a polar chart it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`. Panning has no keyboard equivalent in this version.
+</Callout>

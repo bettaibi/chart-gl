@@ -1,0 +1,102 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Building controls in the host app
+
+chart-gl ships no toolbar, buttons or pickers. Controls around a chart belong to your app: they should look like the rest of it, use your component library and follow your accessibility rules. The chart gives them what they need through its handle.
+
+This guide builds the three controls most charts end up with: a **reset zoom** button, a **series picker** and a **fullscreen toggle**. Each is a few lines on top of the handle.
+
+<LiveExample name="guide-host-controls" />
+
+All three are ordinary form controls, so they work with the keyboard: Tab to reach them, Space or Enter to press a button or tick a box.
+
+## Getting the handle
+
+Pass a ref, and call the handle from event handlers:
+
+```tsx
+const chartRef = useRef<ChartGLHandle>(null)
+
+<ChartGL ref={chartRef} plugins={plugins} series={series} />
+```
+
+The handle is `null` until the chart is created, and again after it's gone, so call it with `?.`. See [React and the imperative API](/concepts/react-and-the-handle/).
+
+## Reset zoom
+
+```tsx
+const handleResetClick = () => {
+  chartRef.current?.viewport.reset()
+}
+```
+
+`reset()` returns every axis to its initial mode and domain, from the `viewport` prop, here `auto`, which fits the data. To go back to following a stream instead, call `viewport.setMode({ x: 'follow' })`. The [viewport page](/concepts/viewport/) has both.
+
+## A series picker
+
+Showing and hiding a series is a style change: the chart redraws without uploading anything again.
+
+```tsx
+const handleSeriesChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const { value: id, checked } = event.target
+  chartRef.current?.series(id).setStyle({ visible: checked })
+  setVisible((current) => ({ ...current, [id]: checked }))
+}
+```
+
+Render one checkbox per series, inside a `fieldset` with a `legend`, so assistive technology announces them as a group.
+
+The handle changes series but doesn't report them back: there's no way to read a series' visibility from the host, and no host event when it changes. So the picker keeps its own state, which is correct as long as the picker is the only thing that changes visibility. If the chart also has a [legend](/plugins/chart-legend/), whose items show and hide series too, the two can disagree: use one or the other, or rebuild the picker from the series you pass when they change.
+
+Keeping visibility in React state is fine here: it changes when the user clicks, not on every frame.
+
+## A fullscreen toggle
+
+Put the chart and its controls in one element, and make that element fullscreen with the browser's Fullscreen API:
+
+```tsx
+const handleFullscreenClick = () => {
+  if (document.fullscreenElement === frameRef.current) void document.exitFullscreen()
+  else void frameRef.current?.requestFullscreen()
+}
+```
+
+The chart fills the element you give it, so it needs a size in fullscreen too. The example makes the frame a flex column and lets the chart grow into it with `flex-1`.
+
+Listen for `fullscreenchange` to update the button's label, and call the handle's `resize()`:
+
+```tsx
+useEffect(() => {
+  const handleFullscreenChange = () => {
+    setIsFullscreen(document.fullscreenElement === frameRef.current)
+    chartRef.current?.resize()
+  }
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
+  return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
+}, [])
+```
+
+The chart watches its host element's size with a `ResizeObserver`, so it notices most changes by itself. `resize()` measures at once, for changes the observer doesn't report, or reports late.
+
+<Callout type="info">
+  Not every browser lets a page put an element in fullscreen: Safari on iPhone doesn't. Check `document.fullscreenEnabled` and disable or hide the button when it's `false`, as the example does.
+</Callout>
+
+The frame also needs a background of its own: in fullscreen, nothing from the page shows behind it.
+
+## More controls
+
+The same pattern covers anything else your app needs:
+
+| Control | Handle call |
+|---|---|
+| Zoom to a range, such as "last hour" | `viewport.request({ x: [from, to] })` |
+| Limit how far the user can zoom in or out | `viewport.setConstraints({ x: { minExtent, maxExtent } })` |
+| Highlight or recolour a series | `series(id).setStyle({ color })` |
+| Rename a series | `series(id).setStyle({ name })` |
+| Switch the dataset | `series(id).replace(data)` |
+| Follow live data again | `viewport.setMode({ x: 'follow' })` |
+
+The handle's full API is on [`ChartGLHandle`](/api/interfaces/ChartGLHandle/), the viewport's on [`ViewportApi`](/api/interfaces/ViewportApi/), and a series' on [`SeriesApi`](/api/interfaces/SeriesApi/).

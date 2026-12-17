@@ -1,0 +1,91 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# Performance
+
+chart-gl is designed for millions of points per chart. Most of what keeps it fast happens inside the chart, but a few choices in your app decide whether it stays that way. They come down to four rules: keep data in typed arrays, keep it out of React, prefer visual-only changes to data changes, and budget WebGL contexts on dashboards.
+
+The example draws a random walk of one million points. **Last frame** shows how long the chart's last frame took on the main thread, from the `frame` event. The buttons let you compare what different changes cost.
+
+<LiveExample name="guide-performance" />
+
+The frame time covers syncing stores to the GPU, recomputing the view and running every plugin. It doesn't include the time the GPU then spends drawing, so it's a guide to main-thread cost, not a frame rate. Numbers vary a lot between devices.
+
+## Typed arrays, not objects
+
+Give the chart `Float64Array` x and `Float32Array` y columns:
+
+```ts
+const x = new Float64Array(n)
+const y = new Float32Array(n)
+// fill them …
+<ChartGL series={[{ id: 'walk', data: { x, y } }]} … />
+```
+
+The chart adopts typed arrays as they are, by reference: loading a million points costs no copy. An array of `{ x, y }` objects works too, but each point is a separate JavaScript object, which costs several times the memory and gives the garbage collector work, and the chart has to copy it into columns before it can use it.
+
+Press **Time building 1M points both ways** to measure the difference in your browser: the same million points, built as typed arrays and as objects copied into a store.
+
+If your data arrives as objects, from JSON for example, convert it once, when it arrives, rather than keeping both. See [Series and data](/concepts/series-and-data/).
+
+## Keep data out of React
+
+Series data goes in through the `series` prop once, and changes through the handle after that: `series(id).append`, `replace`, `trimHead`. Never route data through React state:
+
+- a `setState` per update renders your component, and everything under it, for every batch;
+- new data arrays in the `series` prop replace the series' data, and the chart uploads all of it again, where `append` would have uploaded only the new points. The chart compares data by identity, never by content, so passing the same arrays again on a re-render costs nothing.
+
+The chart doesn't need a render to draw: it redraws on its own frame loop. The [streaming guide](/guides/streaming-data/) shows the pattern, with a counter proving the component doesn't re-render.
+
+The same goes for high-frequency events. `onViewportChange`, `onHover` and the `frame` event fire up to once per frame: write what they report straight into the DOM through a ref, as this example does with the frame time, or throttle before you put it in state.
+
+**Batch updates per frame.** Every `update()` in a frame costs one draw, however many you call, but each `append` has its own small cost. Collect what arrives within a frame and append it as one batch.
+
+## Visual-only changes are cheap
+
+Changing a series' colour or visibility updates a value on the GPU. No data is uploaded again, whatever the size of the series. Press **Change colour** or **Hide or show** and compare the frame time with **Replace the data**, which uploads all million points again.
+
+| Change | What it costs |
+|---|---|
+| `setStyle({ color })`, `setStyle({ visible })`, `setStyle({ name })` | A redraw. No upload |
+| `append`, `prepend` | Uploads only the new points |
+| `trimHead`, `trimTail` | Little: only the rows at the trimmed end are updated |
+| `replace` | Uploads the whole series again |
+| New data for a series in the `series` prop: another store, or other arrays | The same as `replace`, for that series |
+| Zoom and pan | A redraw. Line charts draw only the visible range, found by binary search |
+| `refreshTheme()` | A redraw. No data upload |
+
+So for a "highlight this series" control, change its colour or hide the others; don't rebuild the data.
+
+## Dashboards: budget WebGL contexts
+
+Each chart that draws on the GPU holds one WebGL context, and browsers limit how many a page can have: Chromium allows about 16, and drops the oldest context beyond that. A dashboard of twenty line charts will lose some.
+
+- Charts drawn in SVG only hold no context.
+- Unmount charts that aren't visible. Unmounting releases the context.
+- Combine series into fewer charts where it reads well.
+- Handle `CONTEXT_LOST` in `onError`. A lost chart recovers by itself if the browser restores its context; see [Errors, WebGL and context loss](/concepts/errors-and-webgl/).
+
+## Where the design stops
+
+These are the limits chart-gl is designed around, not measured guarantees for your device:
+
+| Limit | Roughly | Why |
+|---|---|---|
+| Points per chart | About 10 million | GPU memory and upload time: x and y take about 80 MB on the GPU per 10 million points, and integrated GPUs share system memory |
+| WebGL contexts per page | About 16 in Chromium | A browser limit, per page |
+| x precision when zoomed in | About 7 significant digits relative to the store's origin | The GPU works in 32-bit floats. See [x precision and origins](/concepts/series-and-data/#x-precision-and-origins) |
+
+<Callout type="info">
+  The [performance benchmark](/benchmark/) loads one or ten million points and measures frame times while you pan, zoom and stream. It's how the line chart's 10-million-point target is checked before each release.
+</Callout>
+
+## Checklist
+
+- Typed arrays for data, built once.
+- Data changes through the handle; React state holds none of it.
+- One append per frame.
+- Per-frame events written to the DOM, not to state.
+- Colour and visibility changes instead of data rebuilds.
+- No more than a dozen or so live GPU charts per page.

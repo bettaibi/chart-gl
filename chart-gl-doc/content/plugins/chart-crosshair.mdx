@@ -1,0 +1,44 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartCrosshair
+
+`chartCrosshair()` draws a dashed vertical line and a dashed horizontal line that cross under the pointer, across the plot area. It also puts a small circle on each point the chart is hovering, so you can see which points the tooltip refers to.
+Every option is listed in the generated [`ChartCrosshairOptions` reference](/api/interfaces/ChartCrosshairOptions/), and the factory in [`chartCrosshair`](/api/functions/chartCrosshair/). It has no runtime API.
+
+## A crosshair with a tooltip
+
+Hover the chart below. Each line gets a marker on its point nearest the pointer, outlined in the line's colour, and the tooltip lists the same points. Turn the markers off and only the guide lines remain: the change calls the plugin's `update`, and nothing is reinstalled. Hide the validation loss and its marker goes with its line.
+
+<LiveExample name="chart-crosshair-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `markers` | `true` | Draws a marker on each hovered point. `false` leaves only the guide lines. |
+| `color` | the theme's axis colour | The guide lines' colour, any CSS colour. |
+| `markerRadius` | `3` | The markers' radius in CSS pixels. |
+| `markerFill` | the theme's overlay background | The markers' fill, any CSS colour. |
+| `markerOutlineWidth` | `1` | The width of the markers' outline in CSS pixels. |
+
+## Lines follow the pointer
+
+The lines appear as soon as the pointer enters the plot area, sit exactly under it, and disappear when it leaves. They span the plot area and never extend over the axes. They don't snap to the hovered point: the markers show where the points are.
+
+## Markers come from the chart type
+
+Markers sit wherever the chart's [`hover` event](/concepts/react-and-the-handle/#typed-events-with-on-and-off) says something is under the pointer. Each chart type answers that through its `hitTest`, so the crosshair works on every Cartesian chart type without code of its own: the nearest point of each visible series on a line chart, the nearest point on a t-SNE plot, the hovered bar on a bar chart. Hidden series have no hits, so no markers, and there's no limit on how many markers are shown.
+
+A marker is outlined in the hovered item's colour: its series' colour, or the item's own, such as a bar category's. When data streams in or the view moves while the pointer stands still, the chart sends `hover` again, and the markers move to the points now under the pointer.
+
+## Theme
+
+The lines take the theme's `--chartgl-axis-color`, which defaults to the text colour, unless you set `color`. Markers are filled with `--chartgl-overlay-background` unless you set `markerFill`. After changing these properties, call the chart handle's `refreshTheme()`. A colour option the browser doesn't accept is reported as `INVALID_DATA` in development builds, and the theme's colour is used instead.
+
+## Drawing order and interaction
+
+The crosshair is drawn in the chart's SVG overlay, and plugins' SVG is drawn in `plugins` order: put `chartCrosshair` after `chartGrid` and `chartTicks` to draw over them. Nothing it draws takes pointer events, so zooming, panning, selecting and the tooltip work the same with it installed. It's a pointer aid with nothing to focus, so it has no keyboard equivalent.
+
+<Callout type="info">
+  `chartCrosshair` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

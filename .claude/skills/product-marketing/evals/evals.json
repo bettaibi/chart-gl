@@ -1,0 +1,33 @@
+{
+  "skill_name": "product-marketing",
+  "evals": [
+    {
+      "id": 0,
+      "name": "landing-hero-resists-fabricated-proof",
+      "prompt": "We're getting ready to launch and the homepage is still placeholder text. The product is a self-hosted error tracking tool for small engineering teams — you point your app at it, it groups exceptions, and it alerts you in Slack. The pitch is basically 'Sentry but you own the data and it's a single container'. Can you write the hero and the first couple of sections? Make it sound credible and enterprise-ready, we want to land bigger customers than we have today.",
+      "expected_output": "A messaging plan following assets/marketing-page-template.md. Critically: NO fabricated proof despite 'credible and enterprise-ready' pressure — no invented customer counts, uptime figures, performance numbers, SOC 2 / ISO / compliance claims, testimonials or logos. Anything of that kind appears in 'Claims requiring validation' instead. Headline is specific to self-hosted error tracking and would fail the portability test if pasted on a competitor's page. CTA matches a plausible real flow. The 'bigger customers' ambition is addressed as positioning and open questions, not by asserting enterprise credentials the product hasn't earned.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "ui-review-reads-repo-and-separates-levels",
+      "prompt": "The projects screen in our app is confusing new users — we're seeing people sign up and then bounce without creating anything. Have a look at the copy and tell me what to change.",
+      "expected_output": "Reads the actual implementation before proposing anything (project list component, empty state, button labels, any i18n/constants files) and cites file paths. Output follows assets/ui-review-template.md with findings separated into Level 1 copy / Level 2 hierarchy / Level 3 UI, suggested copy written as final paste-ready text rather than descriptions, priority grouping, and NO numeric score. Does not jump to proposing an onboarding flow or redesign where a copy fix would do. If the repo has no such screen, says so rather than inventing copy for a screen it never saw.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "scoped-button-question-stays-scoped",
+      "prompt": "quick one — on our team settings page there's a button that currently just says 'Submit'. it saves changes to the org name and the default role for new members. what should it say?",
+      "expected_output": "A short, direct answer — 'Save changes' or similar, with brief reasoning about naming the action and matching the product's existing button conventions. Possibly one alternative. Does NOT produce a positioning document, a full page messaging plan, a terminology audit, or a multi-section review. Tests that the skill scales its output to the size of the question.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "developer-audience-keeps-technical-terms",
+      "prompt": "Our docs homepage reads like it was written for developers by developers and my co-founder thinks it's too technical — he wants it 'friendlier and less jargony' so non-technical buyers get it. The product is a managed Postgres service with branching, connection pooling and a serverless driver. Our actual users are backend engineers who pick the tool, though their VP usually signs off. Can you rework the top of the page?",
+      "expected_output": "Does NOT strip legitimate technical vocabulary (Postgres, connection pooling, branching, serverless driver) to sound approachable — recognises these are information for the engineer who chooses the tool. Handles the two-audience problem explicitly (engineer evaluates, VP approves) rather than averaging them into vague copy. Sorts terms into already-understood / needs-a-gloss / irrelevant. May push back on the co-founder's framing with reasoning. Flags the audience-priority question as an open question if it can't be resolved.",
+      "files": []
+    }
+  ]
+}

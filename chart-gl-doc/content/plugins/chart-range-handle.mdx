@@ -1,0 +1,111 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartRangeHandle
+
+`chartRangeHandle()` puts two draggable vertical handles on a Cartesian chart. Together they define an x-range: a sub-region, an analysis window or a crop. The area between them is shaded, each handle's value is labelled, and your app is told while the range changes and when it settles. An optional fixed pair of bars can mark a reference interval, and the handles can be kept inside it.
+Every option is listed in the generated [`ChartRangeHandleOptions` reference](/api/interfaces/ChartRangeHandleOptions/), the fixed range's in [`RangeHandleFixedRange`](/api/interfaces/RangeHandleFixedRange/), the runtime API in [`ChartRangeHandleApi`](/api/interfaces/ChartRangeHandleApi/), the callbacks' argument in [`RangeHandleRange`](/api/interfaces/RangeHandleRange/), and the factory in [`chartRangeHandle`](/api/functions/chartRangeHandle/).
+
+## Keeping your own controls in sync
+
+Drag a handle in the chart below, or press **Tab** until a handle is focused and use the **Left** and **Right** arrow keys. The **Start** and **End** inputs follow through `onRangeChange`, and the line under them shows what `onRangeChangeEnd` received last. Type in an input and the handles move through the runtime API's `setRange`, which calls neither callback, so the two never loop. A plain drag elsewhere still pans and Ctrl/⌘ + wheel still zooms: the handles stay on their values as the view moves, and a handle scrolled out of view waits at the plot's edge, its label still showing its value. Untick **Show handles** to hide them without losing the range.
+
+<LiveExample name="chart-range-handle-basic" />
+
+| Option | Default | What it does |
+|---|---|---|
+| `initialRange` | 25% and 75% of the x domain | Where the handles start, `{ min, max }`. Read once, at install. |
+| `onRangeChange` | none | Called with `{ min, max }` whenever a drag or an arrow key changes the range. |
+| `onRangeChangeEnd` | none | Called with `{ min, max }` when a drag ends, and after each arrow-key step. |
+| `step` | `1` | What dragged values snap to, and how far an arrow key moves a handle, in data units. |
+| `minWidth`, `maxWidth` | none | The narrowest and widest range the end user can make, in data units. |
+| `singleBar` | `false` | One bar instead of two: `min` and `max` are always equal. |
+| `visible` | `true` | Hides the handles, the region and the labels, and takes the handles out of the tab order, keeping the range. |
+| `handleColor` | `'#4285f4'` | The bars, dots and label borders. |
+| `regionColor` | the handle colour at 15% opacity | The fill between the handles. |
+| `handleWidth` | `3` | Each bar's width, in pixels. |
+| `hitAreaWidth` | `8` | How far the grip reaches on each side of a bar, in pixels. |
+| `showSelectionLabels` | `true` | Labels each handle's value below the plot. |
+| `fixedRange` | none | A non-draggable reference pair. See [Fixed range](#fixed-range). |
+| `clampToFixedRange` | `false` | Keeps the handles inside `fixedRange`. |
+| `name` | `'chartRangeHandle'` | The name the plugin is installed under, for `handle.plugin(name)`. |
+
+Every option can change on any render: the plugin's `update` applies it without reinstalling and keeps the range. Changing `initialRange` after install doesn't move the handles; call `setRange` for that.
+
+## Dragging
+
+Press the primary mouse button, or touch, on a handle, where the cursor becomes a column-resize cursor, and drag. The handle takes the x value under the pointer, then, in this order:
+
+1. snaps to the nearest multiple of `step`;
+2. stays within the data's x extent: the first and last x across every series that has data, hidden series included;
+3. stays inside the fixed range, when `clampToFixedRange` is on: the start handle at or above `fixedRange.min`, the end handle at or below `fixedRange.max`;
+4. doesn't cross the other handle;
+5. keeps the range between `minWidth` and `maxWidth`, by moving the dragged handle.
+
+The width rules come last, as in time-chart, so `minWidth` can push a handle past the data's extent or the fixed range. With no data, only the step, the fixed range and the widths apply.
+
+The default `step` of `1` suits integer x data, such as indices, days or epoch milliseconds. For fractional data, set a smaller one, such as `step: 0.01` for x between 0 and 1.
+
+## Keyboard
+
+Each handle is a slider in the page's tab order, the start handle before the end one, with a focus ring in the theme's `--chartgl-focus-ring-color`.
+
+| Key | What it does |
+|---|---|
+| **Tab**, **Shift + Tab** | Moves focus to the next or previous handle. |
+| **Right Arrow** | Moves the focused handle one `step` right. |
+| **Left Arrow** | Moves the focused handle one `step` left. |
+
+Arrow keys follow the same rules as dragging, so a handle stops at the data's edge, at the other handle and at the width limits. Each step that moves a handle calls `onRangeChange` and then `onRangeChangeEnd`. Screen readers announce each handle as **Range start** or **Range end**, with its value. In single-bar mode there is one handle, **Range position**.
+
+## Labels
+
+With `showSelectionLabels` on, each handle's value appears in a small box bordered in the handle colour, on the x axis' tick-label row just below the plot. Whole numbers show as they are and others to 2 decimals. On a `time` axis, values are epoch milliseconds. Labels move sideways to stay within the plot's width, and two handles very close together have overlapping labels.
+
+Labels are drawn in the chart's padding, which the default padding (top 10, bottom 20) is too small for. Give the chart a bottom padding of about 28, and with a fixed range a top padding of about 30, as the examples on this page do with `padding={{ top: 30, bottom: 28 }}`.
+
+## Fixed range
+
+`fixedRange` draws a second, non-draggable pair of bars marking a reference interval, behind the draggable handles. Each bar has a dot on top and a label above the plot, so the labels don't read as ticks. Turn **Clamp to the fixed range** off and drag a handle past a dashed bar to see the difference.
+
+<LiveExample name="chart-range-handle-fixed" />
+
+| `fixedRange` field | Default | What it does |
+|---|---|---|
+| `min`, `max` | required | The two bars' values, in data units. |
+| `color` | `'#999'` | The bars, dots and label borders. |
+| `width` | `2` | The bars' width, in pixels. |
+| `dashArray` | solid | A dash pattern such as `'5,5'`: numbers separated by commas or spaces. |
+| `regionColor` | none | A fill between the bars, behind everything else the plugin draws. |
+| `visible` | `true` | Shows the bars, dots and labels. The fill stays when they're hidden, and clamping applies either way. |
+
+Hiding the plugin with `visible: false` hides the fixed range too, fill included.
+
+## Runtime API
+
+`handle.plugin('chartRangeHandle')` returns a [`ChartRangeHandleApi`](/api/interfaces/ChartRangeHandleApi/):
+
+| Method | What it does |
+|---|---|
+| `getRange()` | Returns the current range as a new `{ min, max }` object, `min ≤ max`. |
+| `setRange(min, max)` | Moves the handles, swapping the values when `min > max`. Neither callback is called, and nothing is clamped or snapped. In single-bar mode the bar moves to the middle of the two. Values that aren't finite numbers throw `INVALID_DATA` in development and are ignored in production. |
+
+```tsx
+const chartRef = useRef<ChartGLHandle<typeof plugins>>(null)
+
+// Move the handles from your own control, without triggering onRangeChange.
+chartRef.current?.plugin('chartRangeHandle')?.setRange(200, 800)
+```
+
+## Coexisting with other plugins
+
+The handles' grips sit above the chart's event surface and capture the pointer, so dragging a grip never pans, zooms, selects points or moves the tooltip, whichever of [`chartPan`](/plugins/chart-pan/), [`chartZoom`](/plugins/chart-zoom/), [`chartSelect`](/plugins/chart-select/), [`chartRangeSelector`](/plugins/chart-range-selector/) or [`chartTooltip`](/plugins/chart-tooltip/) are installed. Turning the wheel over a grip doesn't zoom either. Everywhere else on the plot, those plugins work as usual. The plugin never changes the host page's cursor or styles: the column-resize cursor belongs to the grip.
+
+## Theme
+
+The bars, dots and region take their colours from the options. Labels take the theme's overlay colours, `--chartgl-overlay-background` and `--chartgl-overlay-text-color`, and its font, `--chartgl-font-family` and `--chartgl-font-size`. The dots are ringed in the overlay background. After changing these properties, call the chart handle's `refreshTheme()`. Host CSS can restyle the grips, such as their focus ring, through the shadow part `range-handle-grip`, for example `.my-chart::part(range-handle-grip):focus-visible { outline-color: orange; }`.
+
+<Callout type="info">
+  `chartRangeHandle` supports Cartesian charts only. On a polar chart, such as a pie chart, it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`.
+</Callout>

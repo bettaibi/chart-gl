@@ -1,0 +1,105 @@
+import { LiveExample } from '@/features/live-example'
+
+# Streaming data
+
+Live data never goes through React. A reading arrives, your code appends it to the series through the chart handle, and the chart draws it on the next frame. No state changes, no component renders, and the chart uploads only the new points to the GPU.
+
+The example below receives a reading every 4 milliseconds, faster than the screen refreshes, and keeps the newest 20,000. The counter shows how many times the component has rendered: it stays at 1 while the stream runs. Pausing and resuming renders it once each, because the button's label is React state.
+
+<LiveExample name="guide-streaming" />
+
+## 1. Keep the data out of React state
+
+Hold the handle in a ref, and everything the stream needs in refs or local variables. Nothing about the stream goes into `useState`: one `setState` per reading would render your component hundreds of times a second, for nothing, because the chart doesn't need a render to draw.
+
+```tsx
+const chartRef = useRef<ChartGLHandle>(null)
+
+return (
+  <ChartGL
+    ref={chartRef}
+    plugins={[chartGrid(), lineChart(), chartTicks()]}
+    series={[{ id: 'sensor', data: { x: new Float64Array(0), y: new Float32Array(0) } }]}
+    viewport={{ x: { mode: 'follow', domain: [0, 5000] } }}
+  />
+)
+```
+
+The series can start empty, as here, or with the history you already have.
+
+## 2. Batch per frame
+
+Appending costs a little for each call, whatever its size, so batch. The screen shows one frame at a time, so there's no point in more than one append per frame: collect readings as they arrive, and flush them once per animation frame.
+
+```ts
+const pending: number[] = []
+socket.onmessage = (event) => pending.push(JSON.parse(event.data).value)
+
+const flush = () => {
+  frame = requestAnimationFrame(flush)
+  const chart = chartRef.current
+  if (chart === null || pending.length === 0) return
+  const x = new Float64Array(pending.length)
+  for (let i = 0; i < x.length; i++) x[i] = nextX++
+  const y = Float32Array.from(pending)
+  pending.length = 0
+  chart.series('sensor').append({ x, y })
+  chart.update()
+}
+let frame = requestAnimationFrame(flush)
+```
+
+The batch is typed arrays: `Float64Array` for x and `Float32Array` for y, the store's own layout, so nothing is converted. Each `append` schedules a frame anyway, and frames coalesce, so `update()` costs nothing extra: call it after a batch so the intent is clear.
+
+Your source can be anything: a WebSocket, Server-Sent Events, a worker. The example uses a timer, so it makes no network requests.
+
+Set up the loop in an effect, and stop both the source and the animation frame in its cleanup, so nothing keeps running after the component unmounts.
+
+## 3. A sliding window
+
+A stream that only grows eventually runs out of memory. Trim the head as you append, to keep a fixed number of points:
+
+```ts
+series.append({ x, y })
+length += x.length
+if (length > KEEP) {
+  series.trimHead(length - KEEP)
+  length = KEEP
+}
+```
+
+The chart doesn't expose a series' length to the host, so the example counts its own. Trimming frees the points for reuse: memory stays flat however long the stream runs.
+
+## 4. Follow mode
+
+`follow` keeps the x axis' width and moves it with the data, so its upper end is always the newest x. Give the x axis a `domain` of the width you want on screen, as in step 1. The y axis stays in `auto` and fits all the data the series holds, which the sliding window keeps recent.
+
+When the user zooms or pans, the x axis becomes `fixed`: the view stays where they put it while data keeps arriving behind it. Offer a way back:
+
+```ts
+chartRef.current?.viewport.setMode({ x: 'follow' })
+```
+
+The [viewport concept page](/concepts/viewport/) has a live example of switching modes.
+
+## x must keep increasing
+
+A line chart draws points in the order they're stored, so a batch that goes back in time draws a line back across the chart. To catch that, give the series an ordered store:
+
+```ts
+const sensor = createColumnsStore({ x: new Float64Array(0), y: new Float32Array(0) }, { ordered: true })
+// series={[{ id: 'sensor', data: sensor }]}
+```
+
+An ordered store throws `INVALID_DATA` for a batch that starts before its last x, and leaves the series unchanged, so you can drop or re-sort the batch. See [`createColumnsStore`](/api/functions/createColumnsStore/).
+
+Timestamps make fine x values: x is stored as 64-bit floats. See [Series and data](/concepts/series-and-data/) for how the chart keeps precision when it draws them.
+
+## Checklist
+
+- Data reaches the chart through `handle.series(id).append`, never through props or state.
+- One append and one `update()` per frame, however many readings arrived.
+- Typed arrays for every batch.
+- `trimHead` to bound memory.
+- `follow` mode on x, and a way back to it after the user zooms.
+- Cleanup stops the source and the frame loop.

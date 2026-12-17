@@ -1,0 +1,109 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartTooltip
+
+`chartTooltip()` shows a small panel next to the pointer listing what is under it. On a line chart, that's the nearest point of each visible series. On a scatter chart it's the nearest point, and on a pie chart the hovered slice. It works on Cartesian and polar charts. It doesn't depend on any chart type: it shows the hits that chart types return from `hitTest`, which the chart sends in its `hover` event.
+Every option is listed in the generated [`ChartTooltipOptions` reference](/api/interfaces/ChartTooltipOptions/), and the factory in [`chartTooltip`](/api/functions/chartTooltip/).
+
+## Default content on a line chart
+
+Add `chartTooltip()` to `plugins`, next to a chart type, then hover the plot. Untick **Show validation loss** to hide a series: hidden series have no row. Drag to pan, or hold Ctrl or ⌘ and scroll to zoom. The panel never gets in the way.
+
+<LiveExample name="chart-tooltip-basic" />
+
+On a Cartesian chart, the panel shows:
+
+- **a header** with the x label (`X` by default) and the pointer's position on the x axis. That's a number on a linear axis, a date and time on a time axis, and the category label on an index axis;
+- **one row per series under the pointer**, in plugin order and then series order. Each row has a swatch in the series' colour, the series' name and its value at that point, in the browser's number format.
+
+Polar charts have no header. An item with its own label and colour, such as a pie slice, shows those instead of its series'.
+
+Each row shows the **nearest point** of its series, as the chart type found it, not a value interpolated at the pointer's x. So when series are sampled at different x, a row's value can belong to a point slightly to one side of the header's x.
+
+## Formatting values
+
+`valueFormat` formats each row's value, and `xFormat` the header's x value. Both receive the number and a context holding the `defaultLabel`. `valueFormat`'s context also holds the hit, and `xFormat`'s holds the axis' scale type. On a time axis, x is in milliseconds since the epoch, and the default header reads as a date and time.
+
+<LiveExample name="chart-tooltip-format" />
+
+```tsx
+chartTooltip({
+  xLabel: 'Time',
+  valueFormat: (value) => `${value.toFixed(2)} ms`,
+  xFormat: (value, { defaultLabel }) => `at ${defaultLabel}`,
+})
+```
+
+## Per-point labels
+
+`getPointLabel(seriesId, index, hit)` returns a label for one point, such as a design ID. It's shown in the row next to the series' name. Look the label up by index in an array or a store you already have: the chart never needs an object per point, so this works at millions of points. Return `undefined` or `''` for no label on that row.
+
+<LiveExample name="chart-tooltip-labels" />
+
+## Custom content
+
+`content(hits, pointer)` replaces the header and rows with your own content. It's called at most once per frame, and only while something is under the pointer. It receives every hit and the pointer's position in plot-area pixels, and returns either:
+
+- **a DOM `Node`** you built, with `document.createElement` and `textContent`. Returning the same node as last time leaves it in place, so you can build it once and update it;
+- **a string**, shown as text.
+
+A chart type can export such a function for content specific to its data, which you then pass as `content`.
+
+<LiveExample name="chart-tooltip-custom" />
+
+## Text, never HTML
+
+The tooltip renders every string it's given as **text, never as HTML**. That covers series names, item and category labels, point labels, formatter output and string content. A series named `<b>Loss</b>` shows those eleven characters, and a content function returning `<img src=x onerror=alert(1)>` shows that text and creates no image. There's no option that takes an HTML string. For rich content, build a `Node`.
+
+These strings often come from your users or your data, so never build a `Node` from them with `innerHTML` either.
+
+## Placement
+
+The panel sits 12 pixels above and to the left of the pointer (`offset`). Where that would overflow the chart, it flips to the pointer's other side. Where it still doesn't fit, it's clamped inside the chart, and on a chart too small for it, it sits in the top-left corner. With many series, the panel grows as tall as it needs: every row is shown.
+
+The panel never intercepts pointer events, so hovering, panning and zooming go through it. It's shown while something is under the pointer, and hidden as soon as the pointer leaves the plot area or nothing is under it, for example over the axes.
+
+## Errors
+
+If a formatter, `getPointLabel` or `content` throws, the chart reports a `ChartGLError` with code `PLUGIN_FAILED` through `onError`. The error names the plugin and the option. The panel is hidden for that frame, and the next pointer move tries again. A run of failures is reported once. In development builds, a `content` function that returns neither a node nor a string is reported as `INVALID_DATA`.
+
+## Theme and styling
+
+| Element | Theme property |
+|---|---|
+| Panel background, border, text | `--chartgl-tooltip-background`, `--chartgl-tooltip-border-color`, `--chartgl-tooltip-text-color`, which default to the `--chartgl-overlay-*` colours |
+| Font | `--chartgl-font-family`, `--chartgl-font-size` |
+
+After changing these custom properties, call the chart handle's `refreshTheme()`.
+
+To style the panel beyond the theme, target its shadow parts from your page's CSS. Your rules take precedence over the chart's own styles.
+
+| Part | Element |
+|---|---|
+| `tooltip` | The panel |
+| `tooltip-header` | The header row |
+| `tooltip-row` | Each row |
+| `tooltip-swatch`, `tooltip-name`, `tooltip-label`, `tooltip-value` | The swatch, name, point label and value of a row |
+| `tooltip-content` | The container of custom content |
+
+```css
+.my-chart::part(tooltip) {
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.my-chart::part(tooltip-value) {
+  font-weight: 600;
+}
+```
+
+## Updates and React
+
+The panel updates at most once per animation frame, driven by the chart's `hover` event. Rows are updated in place. Hovering never goes through React state, so the component rendering `ChartGL` doesn't re-render while the user hovers. The `onHover` prop works whether or not `chartTooltip` is installed.
+
+Function options are compared like every function option: an inline function re-created on every render isn't a change, and the newest one is used on the next hover. Other option changes apply at once, without reinstalling the plugin.
+
+<Callout type="info">
+  The tooltip is pointer-only. It isn't reachable from the keyboard, and screen readers don't announce it. Give each chart an `accessibleName` and, where it helps, an `accessibleDescription` of what it shows.
+</Callout>

@@ -1,0 +1,524 @@
+# chart-gl
+
+> A WebGL2 chart library for React 18/19 that draws millions of points smoothly. It is one React
+> component, `ChartGL`. Everything the chart draws or does (lines, axes, grid, zoom, pan, tooltip,
+> legend) is a plugin that you list in its `plugins` array. Data goes in through typed-array stores,
+> and live updates go through an imperative handle, never through React state.
+
+This file is for AI coding agents that write code using chart-gl. Its rules come from the library's
+docs and type declarations. When this file and the generated `.d.ts` types disagree, trust the types.
+
+---
+
+## 1. Install and import
+
+```sh
+npm install chart-gl        # peer deps: react ^18 || ^19, react-dom ^18 || ^19
+```
+
+- The package is ESM only. Import everything from the package root: `import { ChartGL, lineChart } from 'chart-gl'`.
+  Deep imports (`chart-gl/dist/...`) are not part of the public API.
+- GPU charts need WebGL2: current Chrome, Edge and Firefox, and Safari 15 or later.
+- In Next.js or another server-components setup, you can import `ChartGL` anywhere, but **build the `plugins` array in a
+  `'use client'` file**. Plugin definitions hold functions, which can't cross the server/client boundary.
+  During server rendering the chart outputs an empty host element, and it draws after hydration.
+
+---
+
+## 2. Minimal working example (copy this shape)
+
+```tsx
+'use client';
+import { ChartGL, chartGrid, chartPan, chartTicks, chartTooltip, chartZoom, lineChart } from 'chart-gl';
+import type { SeriesDefinition } from 'chart-gl';
+
+const N = 100_000;
+const X = Float64Array.from({ length: N }, (_, i) => i);        // x: Float64Array, ascending
+const Y = Float32Array.from(X, (x) => Math.sin(x / 500));       // y: Float32Array, same length
+
+// Defined OUTSIDE the component (or memoised) so the data is uploaded once.
+const SERIES: SeriesDefinition[] = [{ id: 'wave', name: 'Wave', data: { x: X, y: Y } }];
+
+export function MyChart() {
+  return (
+    <ChartGL
+      style={{ height: 320 }}                                   // REQUIRED: give the chart a height
+      accessibleName="A sine wave of 100,000 points"
+      plugins={[chartGrid(), lineChart(), chartTicks(), chartZoom(), chartPan(), chartTooltip()]}
+      series={SERIES}
+    />
+  );
+}
+```
+
+---
+
+## 3. Golden rules (most common mistakes)
+
+1. **Nothing is implicit.** `plugins={[lineChart()]}` draws lines only: no axes, grid, zoom or tooltip.
+   Add `chartTicks()`, `chartGrid()`, `chartZoom()`, `chartPan()`, `chartTooltip()` and `chartLegend()` as needed.
+2. **Give the chart a height.** The host is `width:100%; height:100%`, so a parent without a height
+   gives a 0 px chart. Use `style={{ height: 320 }}` (merged over the default), a `className` that sets a
+   height (it replaces the default size entirely), or a sized parent.
+3. **Use typed arrays**: `Float64Array` for x and `Float32Array` for y. The chart adopts them by reference
+   and doesn't copy them. **Never mutate an array after passing it in.** Change data only through the handle.
+4. **Never stream through React state or the `series` prop.** Use `handle.series(id).append(...)`, then
+   `handle.update()`. New arrays in the `series` prop replace the series and upload all of it again.
+5. **Line, area, bar, stacked and accuracy charts need x ascending** (equal neighbours are allowed). Scatter
+   charts (t-SNE, design-space, PCA) and the histogram don't.
+6. **Every plugin in one chart needs a unique `name`.** To use two plugins of the same type, pass `name: '...'`.
+   To mix chart types, restrict each one with `series: ['id', ...]`.
+7. **Cartesian-only plugins** (`chartZoom`, `chartPan`, `chartTicks`, `chartGrid`, `chartLabel`, `chartSelect`,
+   `chartSelectZoom`, `chartCrosshair`, `chartRangeSelector`, `chartRangeHandle`, `chartEvents`,
+   `chartGroupLabels`) are rejected on polar charts (`pieChart`, `radarChart`) with `UNSUPPORTED_COORDINATES`.
+   A polar chart takes exactly ONE chart-type plugin.
+8. **Inline `plugins` arrays are fine.** Plugins are compared by name, type and options one level deep, never by
+   identity. A top-level function option, such as a formatter, never counts as a change. Objects nested two or
+   more levels deep (for example `seriesOptions: { a: { lineWidth: 2 } }`) count as changed on every render, so
+   hoist those to a module constant or `useMemo`.
+9. **Don't store per-frame events in state.** `onViewportChange`, `onHover` and the `frame` event fire up to
+   60 times a second. Write their values to the DOM through a ref, or throttle them.
+10. **Call `handle.refreshTheme()` after you change `--chartgl-*` CSS variables**, for example on a dark-mode toggle.
+    The chart doesn't watch your CSS.
+11. **The viewport's d3 scales are read-only.** To change the view, call `viewport.request(...)`. Calling
+    `.domain()` or `.nice()` on a viewport scale throws `SCALE_DOMAIN_MUTATED` in dev builds. Use `scale.copy()` for a scale you can change.
+12. **Render text as text.** Every label, name and formatter output is rendered as text, never as HTML. In custom
+    plugins use `textContent` or d3's `.text()`, never `innerHTML` or `.html()`.
+13. **Keep per-point metadata in your own arrays, indexed by point index.** Hits, selections and
+    `getPointLabel(seriesId, index)` all give you indices.
+
+---
+
+## 4. `<ChartGL>` props (`ChartGLProps`)
+
+| Prop | Type | Notes |
+|---|---|---|
+| `plugins` | `readonly ChartGLPlugin[]` | Plugins, in draw order. Reconciled per plugin: new ones are installed, removed ones disposed, plugins with changed options get `update(options)`. |
+| `series` | `readonly SeriesDefinition[]` | Compared by `id`. A changed `name`, `color` or `visible` is a style-only change. A different data object or array replaces that series' data. Default `[]`. |
+| `padding` | `number \| Partial<{top,right,bottom,left}>` | Space around the plot area, in CSS px. Default `{ top: 10, right: 10, bottom: 20, left: 45 }`. Axis titles and labels need more. |
+| `background` | `string` | A CSS colour. Overrides `--chartgl-background`. |
+| `pixelRatio` | `number` | Defaults to `devicePixelRatio`. Lower it for speed. |
+| `viewport` | `ViewportOptions` | **An initial value.** It applies at creation and on `reset()`. See §7. |
+| `debugWebGL` | `boolean` | Shader and `gl.getError` checks, reported as `WEBGL_ERROR`. Slow, so use it only while debugging. |
+| `accessibleName`, `accessibleDescription` | `string` | Always give an `accessibleName`. |
+| `fallback` | `ReactNode` | Shown when WebGL2 is unavailable. The chart is disposed and the handle is `null`. To retry, remount with a new `key`. |
+| `onReady` | `(handle) => void` | Called once per chart created, which is twice under StrictMode in dev, with different handles. Subscribe to events here. |
+| `onError` | `(error: ChartGLError) => void` | Runtime problems. Branch on `error.code`. |
+| `onViewportChange` | `(state: ViewportState) => void` | At most once per frame. |
+| `onHover` | `(event: HoverEvent) => void` | `{ pointer: {x,y} \| null, hits: Hit[] }`, at most once per frame. Works without `chartTooltip`. |
+| `onSelect` | `(event: SelectEvent) => void` | Fired by `chartSelect`. |
+| `className`, `style` | | Style the host element. |
+| `ref` | `Ref<ChartGLHandle>` | The imperative handle (§5). |
+
+No prop change ever recreates the chart or its WebGL context. Only unmounting or a new React `key` does that.
+
+---
+
+## 5. The handle (`ChartGLHandle`)
+
+You get the handle from `ref` or `onReady`. It is `null` before the chart is created, during SSR, after unmount, and after a fallback.
+
+```ts
+const chartRef = useRef<ChartGLHandle>(null);
+chartRef.current?.series('loss').append({ x: newX, y: newY });
+chartRef.current?.update();
+```
+
+| Member | Purpose |
+|---|---|
+| `update()` | Requests a redraw on the next frame. Calls within one frame coalesce. |
+| `series(id)` → `SeriesApi` | `append(batch)`, `prepend(batch)`, `trimHead(n)`, `trimTail(n)` (`Infinity` removes everything), `replace(data)`, `setStyle({ name?, color?, visible? })` |
+| `viewport` → `ViewportApi` | `state`, `scales`, `constraints`, `request(req)`, `setMode(modes)`, `setConstraints(c)`, `reset()`, `indexLabel(axis, i)`, `axisTitle(axis)` |
+| `plugin(name)` | A plugin's runtime API, or `undefined`. Typed when you use `ChartGLHandle<typeof PLUGINS>` with `const PLUGINS = [...] as const`. |
+| `on(type, listener, { signal }?)`, `off(type, listener)` | Typed events (below). |
+| `resize()` | Measures the host again, for example after entering fullscreen. A ResizeObserver normally handles resizes. |
+| `refreshTheme()` | Reads the `--chartgl-*` CSS variables again. |
+
+**Events** (`ChartEventMap`):
+- `frame`: timing for each frame.
+- `datachange`: `{ seriesId, kind }`, where `kind` is added, removed, replaced, appended, prepended or trimmed.
+- `viewportchange`: the new state.
+- `hover`: `{ pointer, hits }`.
+- `select`: a `SelectEvent`.
+- `error`: a `ChartGLError`.
+- `contextlost`, `contextrestored`.
+
+The handle **writes** data. It has no getter for a series' length or points, so track what your app needs yourself.
+The handle changes existing series only. To add or remove a series, change the `series` prop.
+
+---
+
+## 6. Series and data stores
+
+```ts
+interface SeriesDefinition {
+  id: string;
+  data: SeriesData;            // a store, ColumnsInput ({ x, y, ... }), or XYPoint[] ({x,y}[])
+  name?: string;               // shown in the legend and tooltip
+  color?: string | null;       // any CSS colour. Omitted: the theme palette, by series position
+  visible?: boolean;
+}
+```
+
+Series without their own `color` take the palette colour for their **position**. Removing a series shifts
+the colours of later ones, so set an explicit `color` if colours must stay stable.
+
+### Three kinds of store
+
+| Store | Create with | Holds | Used by |
+|---|---|---|---|
+| columns | `createColumnsStore(input, { ordered?, id? })`, plain `{x, y}`, or `createColumnsStoreFromPoints(points)` | `x` (Float64), `y` (one Float32 column or an array of them), optional `y0`, `category` (Uint32), `size`, `color` (Float32) | line, area, stacked area, bar, stacked bar, histogram, accuracy curve, t-SNE, design-space, PCA, nucleotide logo |
+| matrix | `createMatrixStore({ values, rows, columns, rowLabels?, columnLabels? })` | row-major Float32 grid | attention heatmap |
+| records | `createRecordsStore([{ label, value, color? }])` or `[{ label, values: number[] }]` | a small array of objects (copied) | pie, radar |
+
+```ts
+// ColumnsInput
+{ x: NumericArray; y: NumericArray | NumericArray[]; y0?: NumericArray; category?: NumericArray; size?: NumericArray; color?: NumericArray }
+```
+
+- Typed arrays of the right type are **adopted by reference**. Other arrays, such as `number[]`, are copied once.
+- `{ x, y }[]` point arrays are copied once into columns. Use them only for small data.
+- `createColumnsStore(..., { ordered: true })` throws `INVALID_DATA` when a batch starts before the last x. This catches out-of-order streams.
+- If you mutate a store through its own methods, rather than through the handle, call `handle.update()` afterwards. No `datachange` event fires in that case.
+- x precision: x is uploaded relative to a store `origin` near the middle of the data, so epoch-millisecond timestamps
+  keep their precision when you zoom in. The origin is fixed until the data is replaced.
+- A store belongs to one series of one chart. Don't share one store instance between two mounted charts.
+
+---
+
+## 7. Viewport (`viewport` prop and `handle.viewport`)
+
+```ts
+viewport={{
+  x: { type: 'linear' | 'time' | 'index', mode: 'auto' | 'fixed' | 'follow', domain: [a, b], bounds: 'data' | [min, max], minExtent, maxExtent },
+  y: { type: 'linear' | 'index', mode: 'auto' | 'fixed', domain, bounds, minExtent, maxExtent },
+  aspectLock: boolean,          // the same data units per pixel on x and y
+  angle: {...}, radius: {...},  // polar charts only
+}}
+```
+
+- Modes: `auto` fits the data (the default). `fixed` stays where it was put. `follow` (x only) keeps its width and tracks the newest x,
+  which you need for streaming. **`follow` requires a `domain`**, and the domain's width is the window:
+  `{ x: { mode: 'follow', domain: [0, 5000] } }`.
+- A `time` x axis takes epoch milliseconds.
+- When the user zooms or pans, the moved axes become `fixed`. To return, call `viewport.setMode({ x: 'follow' })` or `viewport.reset()`.
+- `viewport.request({ x: [a, b], y: [c, d], modes?, userInteraction? })` applies on the next frame, and constraints always apply.
+  A request can't reverse an axis or give it zero width.
+- `viewport.setConstraints({ x: { minExtent: 10 } })`. Setting a field to `undefined` restores its default.
+- `bounds: 'data'` (the default) stops pan and zoom-out at the data's extent.
+
+---
+
+## 8. Chart-type plugins
+
+Every chart type accepts `name?` and `series?: string[]` (which restricts it to those series ids). Changing any
+option at runtime goes through `update()` and doesn't re-upload data. None of them has a `handle.plugin()` API.
+Every chart type implements `hitTest` and `legendItems`, so `chartTooltip`, `chartLegend` and `chartCrosshair` work with all of them.
+
+| Factory | Coord | Render | Store / data | Key options (defaults) |
+|---|---|---|---|---|
+| `lineChart()` | cartesian | WebGL | columns, ascending x, finite y | `lineType: 'line'\|'step'\|'native-line'\|'native-point'` (`'line'`), `lineWidth` (1), `stepLocation` 0–1 (1), `seriesOptions: { [id]: { lineType, lineWidth, stepLocation } }` |
+| `areaChart()` | cartesian | WebGL | columns, ascending x. The baseline is `y0`, or 0 | `fillOpacity` (theme `--chartgl-fill-opacity`, 0.4) |
+| `stackedAreaChart()` | cartesian | WebGL | one series per layer, all with **the same x** (share one Float64Array). First series = bottom layer | `offset: 'diverging'\|'zero-based'` (`'diverging'`), `fillOpacity` |
+| `barChart()` | cartesian, x = `index` | WebGL | `x` = category index 0,1,2… (whole numbers, strictly ascending), first `y` = value | `categories: string[] \| (i) => string\|undefined`, `categoryPadding` (0.2), `barPadding` (0.1). Several series are grouped side by side |
+| `stackedBarChart()` | cartesian, x = `index` | WebGL | like bar. Every series has the same x | `categories`, `categoryPadding` (0.2), `offset` |
+| `histogram()` | cartesian | WebGL | raw values in the first `y`, in any order. `x` is ignored (but must have the same length) | `count` (Sturges' rule), `thresholds: number[]`, `domain: [min,max]`. Give at most one of `count` and `thresholds`. Fixed bins (`thresholds`, or `count` + `domain`) make streaming O(k) |
+| `accuracyCurve()` | cartesian | WebGL | `y: metric` or `y: [metric, lower, upper]` (band), ascending x | `lineWidth`, `bandOpacity` |
+| `tsnePlot()` | cartesian | WebGL | `x`, `y` in any order, optional `category` (int ≥ 0) | `categories: string[]`, `pointSize` (3), `hitRadius` (6) |
+| `designSpaceChart()` | cartesian | WebGL | `x`, `y`, optional `color` (a metric), `size`, `category` | `colorBy: 'auto'\|'metric'\|'category'\|'series'`, `colormap` (a d3-scale-chromatic name), `colorDomain: 'auto'\|[min,max]`, `categories`, `pointSize` (3), `sizeRange` ([2,10]), `sizeDomain`, `hitRadius` |
+| `pcaVisualization()` | cartesian, **aspect-locked** | WebGL + SVG arrows | `x`, `y` scores, optional `category` | `explainedVariance: [rx, ry]` (titles need `chartLabel`), `components` ([1,2]), `formatTitle`, `loadings: {label,x,y}[]`, `showLoadings` (true), `loadingScale: 'auto'\|number`, `categories`, `pointSize`, `hitRadius` |
+| `attentionHeatmap()` | cartesian, both axes `index` | WebGL | matrix store (query rows × key columns) | `colormap`, `colorDomain: 'auto'\|[min,max]`, `rowOrigin: 'top'\|'bottom'` (`'top'`: row r at y = −r) |
+| `pieChart()` | **polar** | SVG (no WebGL) | ONE records store `{label, value, color?}` | `innerRadius` 0–<1 (0, a donut when > 0), `padAngle` (rad), `cornerRadius` (px) |
+| `radarChart()` | **polar** | SVG (no WebGL) | one records store per series. The first series defines the dimensions, and the others are matched by label | `max`, `ringCount` (5), `ringShape: 'polygon'\|'circle'`, `ringLabels` (true), `ringLabelFormat`, `fillOpacity`, `hitRadius` (12) |
+| `nucleotideLogoChart()` | cartesian | SVG (no WebGL) | ONE columns store: `x` = whole positions, ascending; `y` = 4 columns in **A, C, G, T** order (0 = no letter) | `letterColors`, `minLetterWidth` (2), `minLetterHeight` (1), `fontFamily`, `horizontalPadding` (0.05), `guideLine` (true), `guideLineColor`. Pair with `chartTooltip({ content: nucleotideTooltipContent() })` |
+
+Hit `values` per chart (read them in a tooltip `valueFormat`, `getPointLabel` or `onHover`):
+- line: `{x, y}`
+- area: `{x, y, y0}`
+- stacked area and stacked bar: `{x, y, lower, upper}`, where `upper` is the running total
+- bar: `{x, y}`, where `x` is the category index; get its label with `viewport.indexLabel('x', x)`
+- histogram: `{x0, x1, y}`, where `y` is the count and `index` is the bin
+- accuracy: `{x, y, lower?, upper?}`
+- t-SNE and PCA: `{x, y, category?}`
+- design-space: `{x, y, color?, size?, category?}`
+- heatmap: `{row, column, value}`
+- pie: `{value, percent}`
+- radar: `{value, dimension}`
+- nucleotide: `{x, value?}`, with `label` = the letter
+
+The library never computes t-SNE, PCA or attention. Pass precomputed coordinates and weights.
+
+---
+
+## 9. Feature plugins (interaction and decoration)
+
+| Factory | What it does | Options (defaults) | Runtime API via `handle.plugin(name)` |
+|---|---|---|---|
+| `chartTicks()` | x axis at the bottom, y axis at the left | `showX`, `showY` (true), `xTicks`, `yTicks` (count hints), `xFormat`, `yFormat`: `(value, { axis, scaleType, index, defaultLabel }) => string` | none |
+| `chartGrid()` | dashed grid at tick values | `showHorizontal`, `showVertical` (true), `xTicks`, `yTicks`, `color`, `lineWidth` (1), `opacity` (0.5), `dashArray` ('2,2'), `zeroLine: boolean \| {color,lineWidth,opacity,dashArray}` | none |
+| `chartLabel()` | axis titles | `xTitle`, `yTitle` (`''` hides a title), `fontSize` (12), `xOffset` (−25), `yOffset` (15). **Needs more padding**, e.g. `padding={{ bottom: 45, left: 60 }}` | none |
+| `chartZoom()` | Ctrl/⌘ + wheel, trackpad pinch, touch pinch (a plain wheel scrolls the page) | `x`, `y` (true), `wheel` (true), `touch` (true) | none |
+| `chartPan()` | plain drag (any mouse button), one-finger touch | `x`, `y` (true), `mouseButtons: number[] \| 'any'` ('any'), `minTouches` (1) | none |
+| `chartSelectZoom()` | Ctrl/⌘ + drag a rectangle, then zoom to it | `gesture`, `x`, `y` (true), `cancelOnSecondPointer` (false), `stroke`, `fill`, `fillOpacity` (0.25) | none |
+| `chartTooltip()` | panel listing the hits under the pointer (cartesian + polar) | `xLabel` ('X'), `xFormat(value, {scaleType, defaultLabel})`, `valueFormat(value, {hit, key, defaultLabel})`, `getPointLabel(seriesId, index, hit)`, `content(hits, pointer) => Node \| string`, `offset` (12) | none |
+| `chartLegend()` | keyboard-operable toggles (cartesian + polar) | `position: 'top-right'\|'top-left'\|'bottom-right'\|'bottom-left'` ('top-right'), `collapsible` (false), `defaultCollapsed` (true) | none |
+| `chartCrosshair()` | dashed guide lines and markers on hovered points | `markers` (true), `color`, `markerRadius` (3), `markerFill`, `markerOutlineWidth` (1) | none |
+| `chartSelect()` | Alt + drag box or lasso, selecting point indices (t-SNE, design-space, PCA, or custom chart types with `hitTestRegion`) | `shape: 'box'\|'lasso'`, `gesture` (`{ buttons:[0], modifiers:['alt'] }`), `dimOpacity` (theme, 0.15) | `getSelection()`, `setSelection(Map<id, Uint32Array>)`, `clear()`, `getShape()`, `setShape(s)` |
+| `chartRangeSelector()` | Shift + drag box, then a statistics panel (count, min, max, mean, median) | `onRangeSelected({xMin,xMax,yMin,yMax})`, `showStatistics` (true), `brushColor`, `brushOpacity` (0.2) | `reset()` |
+| `chartRangeHandle()` | two draggable, keyboard-operable x handles | `initialRange {min,max}`, `onRangeChange`, `onRangeChangeEnd`, `step` (1), `minWidth`, `maxWidth`, `singleBar`, `visible`, `handleColor`, `regionColor`, `handleWidth`, `hitAreaWidth`, `showSelectionLabels`, `fixedRange {min,max,color,width,dashArray,regionColor,visible}`, `clampToFixedRange`. Needs `padding={{ top: 30, bottom: 28 }}` | `getRange()`, `setRange(min, max)` (calls no callbacks) |
+| `chartEvents()` | vertical dashed markers at x positions | `events: {name, x}[]`, `color` | `setEvents(events)` |
+| `chartGroupLabels()` | brackets right of the plot naming y ranges | `groups: {label, yStart, yEnd, color?}[]`, `offset` (10), `strokeColor`, `strokeWidth` (2), `fontSize` (12), `capLength` (10). Needs right padding | `setGroups(groups)` |
+
+Gesture defaults don't collide with each other:
+- plain drag pans;
+- Ctrl/⌘ + drag selects a zoom rectangle;
+- Alt + drag selects points;
+- Shift + drag selects a range;
+- Ctrl/⌘ + wheel zooms.
+
+When two gestures overlap, the plugin **later** in the array wins.
+
+Drawing layers, bottom to top:
+1. the WebGL canvas (GPU charts);
+2. the SVG overlay (grid, ticks, labels, SVG charts, crosshair);
+3. the HTML overlay (tooltip, legend).
+
+Array order matters within a layer. Put `chartGrid()` first.
+
+---
+
+## 10. Theming
+
+Set CSS custom properties on the chart host or any ancestor, then call `handle.refreshTheme()` after changing them:
+
+`--chartgl-background`, `--chartgl-text-color`, `--chartgl-axis-color`, `--chartgl-grid-color`,
+`--chartgl-overlay-background|-border-color|-text-color`, `--chartgl-tooltip-*`, `--chartgl-legend-*`,
+`--chartgl-focus-ring-color`, `--chartgl-font-family`, `--chartgl-font-size`,
+`--chartgl-palette` (a comma-separated list of colours; default: d3 Tableau 10), `--chartgl-colormap` (a d3-scale-chromatic name; default `viridis`),
+`--chartgl-fill-opacity` (0.4), `--chartgl-dim-opacity` (0.15).
+
+Shadow parts for `::part()`:
+- the chart: `background`, `plot-area`, `svg-overlay`, `html-overlay`;
+- the tooltip: `tooltip`, `tooltip-header`, `tooltip-row`, `tooltip-swatch`, `tooltip-name`, `tooltip-label`, `tooltip-value`, `tooltip-content`;
+- the legend: `legend`, `legend-toggle`, `legend-list`, `legend-item`, `legend-swatch`, `legend-label`;
+- the range handle: `range-handle-grip`;
+- the range selector: `range-statistics*`.
+
+```css
+.my-chart { --chartgl-grid-color: #e5e7eb; --chartgl-palette: #2563eb, #db2777, #16a34a; }
+.dark .my-chart { --chartgl-text-color: #e5e7eb; --chartgl-overlay-background: #111827; }
+.my-chart::part(plot-area) { cursor: crosshair; }
+```
+
+---
+
+## 11. Errors (`ChartGLError`, branch on `error.code`)
+
+| Code | Meaning | Delivery |
+|---|---|---|
+| `INVALID_DATA` | bad data, an option or a store operation (unequal lengths, out-of-order batch, duplicate id) | thrown at the call site; per-point data checks are reported via `onError` in dev |
+| `CHART_DISPOSED` | a call after dispose | thrown in dev |
+| `PLUGIN_NAME_CONFLICT`, `INVALID_PLUGIN`, `COORDINATE_CONFLICT`, `UNSUPPORTED_COORDINATES` | configuration mistakes | **thrown in dev** (an error boundary catches them); in prod the plugin is skipped and the error reported |
+| `PLUGIN_FAILED` | a plugin's code threw (`cause` holds the original error) | reported |
+| `SCALE_DOMAIN_MUTATED` | a viewport scale was mutated | dev only |
+| `WEBGL2_UNAVAILABLE` | no WebGL2: `fallback` is shown | reported once |
+| `CONTEXT_LOST` | the browser dropped the context. Recovery is automatic on restore | reported once per loss |
+| `DATA_TOO_LARGE` | exceeds a GPU limit (texture size, memory) | reported |
+| `WEBGL_ERROR` | shader, link or GL error (mostly with `debugWebGL`) | reported |
+
+Give a `switch` over the codes a default branch, because new codes may be added. Messages never contain data values.
+Browsers allow about 16 live WebGL contexts per page, one per GPU chart. Unmount hidden charts, and put more series in fewer charts.
+SVG-only charts (pie, radar, nucleotide logo, with no GPU plugins) use no context.
+
+---
+
+## 12. Recipes
+
+### Streaming with a sliding window and follow mode
+```tsx
+const KEEP = 20_000;
+const chartRef = useRef<ChartGLHandle>(null);
+
+useEffect(() => {
+  let nextX = 0, length = 0;
+  const pending: number[] = [];
+  const source = subscribe((value: number) => pending.push(value));   // WebSocket, SSE, worker…
+  let raf = requestAnimationFrame(function flush() {
+    raf = requestAnimationFrame(flush);
+    const chart = chartRef.current;
+    if (!chart || pending.length === 0) return;
+    const x = Float64Array.from({ length: pending.length }, () => nextX++);
+    const y = Float32Array.from(pending);
+    pending.length = 0;
+    const s = chart.series('sensor');
+    s.append({ x, y });                       // one append per frame
+    length += x.length;
+    if (length > KEEP) { s.trimHead(length - KEEP); length = KEEP; }
+    chart.update();
+  });
+  return () => { cancelAnimationFrame(raf); source.close(); };
+}, []);
+
+<ChartGL
+  ref={chartRef}
+  style={{ height: 300 }}
+  plugins={[chartGrid(), lineChart(), chartTicks(), chartZoom(), chartPan()]}
+  series={[{ id: 'sensor', data: { x: new Float64Array(0), y: new Float32Array(0) } }]}
+  viewport={{ x: { mode: 'follow', domain: [0, 5000] } }}
+/>
+// "Back to live" button: chartRef.current?.viewport.setMode({ x: 'follow' })
+```
+With stacked charts, append to **every** layer in the same task before `update()`.
+
+### Time axis
+```tsx
+<ChartGL viewport={{ x: { type: 'time' } }} plugins={[lineChart(), chartTicks(), chartTooltip({ xLabel: 'Time' })]}
+  series={[{ id: 'cpu', data: { x: epochMsFloat64, y: valuesFloat32 } }]} />
+```
+
+### Bars with categories, plus a line overlay
+```tsx
+const months = ['Jan', 'Feb', 'Mar', 'Apr'];
+const x = Float64Array.from(months, (_, i) => i);
+<ChartGL
+  style={{ height: 300 }}
+  plugins={[barChart({ categories: months, series: ['sales'] }), lineChart({ series: ['trend'] }), chartTicks(), chartTooltip(), chartLegend()]}
+  series={[
+    { id: 'sales', name: 'Sales', data: { x, y: [12, 15, 9, 18] } },
+    { id: 'trend', name: 'Trend', data: { x, y: [11, 13, 14, 16] } },
+  ]}
+/>
+```
+
+### Pie or donut (polar: tooltip and legend only)
+```tsx
+const shares = createRecordsStore([{ label: 'Web', value: 50 }, { label: 'Books', value: 30 }, { label: 'Code', value: 20 }]);
+<ChartGL style={{ height: 300 }}
+  plugins={[pieChart({ innerRadius: 0.6 }), chartTooltip({ valueFormat: (v, { hit }) => `${v} (${Math.round(hit.values.percent)}%)` }), chartLegend()]}
+  series={[{ id: 'sources', name: 'Sources', data: shares }]} />
+```
+
+### Scatter with categories and selection
+```tsx
+<ChartGL style={{ height: 400 }}
+  plugins={[tsnePlot({ categories: CLASS_NAMES }), chartZoom(), chartPan(), chartTooltip({ getPointLabel: (_id, i) => FILE_NAMES[i] }), chartLegend(), chartSelect({ shape: 'lasso' })]}
+  series={[{ id: 'emb', data: { x: X, y: Y, category: CATEGORY_UINT32 } }]}
+  onSelect={(e) => setSelectedCount(e.selection.get('emb')?.length ?? 0)} />
+```
+
+### Attention heatmap
+```tsx
+const store = useMemo(() => createMatrixStore({ values: weights, rows: n, columns: n, rowLabels: tokens, columnLabels: tokens }), [weights, tokens]);
+<ChartGL style={{ height: 400 }} padding={{ left: 80 }}
+  plugins={[attentionHeatmap({ colormap: 'magma', colorDomain: [0, 1] }), chartTicks(), chartTooltip({ xLabel: 'Key' }), chartZoom(), chartPan()]}
+  series={[{ id: 'head-0', name: 'L1 H1', data: store }]} />
+```
+
+### Reset zoom, series picker and a typed plugin API
+```tsx
+const PLUGINS = [lineChart(), chartTicks(), chartZoom(), chartPan(), chartEvents({ events: [] })] as const;
+const ref = useRef<ChartGLHandle<typeof PLUGINS>>(null);
+ref.current?.viewport.reset();
+ref.current?.series('loss').setStyle({ visible: false });
+ref.current?.plugin('chartEvents')?.setEvents([{ name: 'deploy', x: Date.now() }]);
+```
+
+---
+
+## 13. Writing custom plugins
+
+A plugin is a plain definition object. The factory must have no side effects, and the work happens in `install(ctx, options)`.
+
+```ts
+import type { FeaturePlugin, PluginContext } from 'chart-gl';
+
+export function thresholdLine<const N extends string = 'thresholdLine'>(
+  options: { value?: number; name?: N } = {},
+): FeaturePlugin<N, { countAbove(id: string): number }, { value?: number }> {
+  return {
+    name: options.name ?? ('thresholdLine' as N),
+    type: 'thresholdLine',
+    kind: 'decoration',                       // 'decoration' | 'interaction' | 'chart-type'
+    supportedCoordinates: ['cartesian'],
+    options,
+    install(ctx: PluginContext, initial) {
+      let opts = initial;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      ctx.svgGroup.appendChild(line);         // removed automatically with the plugin
+      let dirty = true;
+      const mark = () => { dirty = true; };
+      ctx.on('viewport', mark); ctx.on('resize', mark); ctx.on('theme', mark);
+      ctx.on('frame', () => {
+        if (!dirty) return; dirty = false;
+        const { scales } = ctx.viewport;
+        if (scales.coordinateSystem !== 'cartesian') return;
+        const y = scales.y(opts.value ?? 0);
+        const { left, width } = ctx.layout.plotArea;
+        line.setAttribute('x1', String(left)); line.setAttribute('x2', String(left + width));
+        line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y));
+        line.setAttribute('stroke', ctx.theme.axisColor);
+      });
+      ctx.requestUpdate();
+      return {
+        update(next) { opts = next; mark(); ctx.requestUpdate(); },
+        api: { countAbove(id) { const s = ctx.getSeries(id)?.store; if (s?.kind !== 'columns') return 0;
+          let n = 0; for (const v of s.y[0]) if (v > (opts.value ?? 0)) n++; return n; } },
+      };
+    },
+  };
+}
+```
+
+`PluginContext` essentials:
+- surfaces: `svgGroup`, `htmlContainer`, `eventSurface`;
+- `signal`, an AbortSignal released with the plugin. Pass `{ signal: ctx.signal }` to your own listeners;
+- `layout` (`plotArea`, measured in CSS px from the chart's top-left corner), `theme`, `coordinateSystem`;
+- `viewport` (with `contributeExtent`, `setIndexLabels`, `setAxisTitle`, `setScaleType`);
+- `on('frame'|'viewport'|'resize'|'data'|'theme'|'legenditems'|'dispose')`, `onChartEvent('hover'|...)`;
+- `getSeries(id)`, `listSeries()`, `drawnSeries()`, `series(id)`;
+- `requestUpdate()`, `reportError(e)`, `requestGpu()`, `parseColor(css)`;
+- `hitTest(pointer)`, `notifyLegendItemsChanged()`;
+- `onGesture(condition, {start, move, end, cancel}, {signal})`, `isPointerClaimed(id)`, `setTouchHandling({panX, panY, pinchZoom})`.
+
+Rules for custom plugins:
+- Draw only in the `frame` listener, and only when something is dirty.
+- Claim drags with `ctx.onGesture`, never with a raw `pointerdown`.
+- Change the view only with `ctx.viewport.request({ ..., userInteraction: true })`.
+- Don't use React, timers or d3-zoom/d3-drag inside a plugin.
+- Hit positions are plot-area pixels. Add `plotArea.left` and `plotArea.top` before you call `scales.x.invert`.
+
+**Chart-type plugins** also need:
+- `kind: 'chart-type'`;
+- `accepts(series) => boolean`, which must be cheap and pure;
+- `install` returning a `ChartTypePluginInstance` with **`hitTest(pointer)`** (O(log n), returning `{ seriesId, index, values, position, distance, label?, color? }[]`)
+  and **`legendItems()`** (returning `{ id, label, color, visible, toggle }[]`). Without both, the plugin is rejected with `INVALID_PLUGIN`.
+
+Optional parts of a chart-type plugin:
+- `hitTestRegion(region)` and `setSelection(sel, style)`, for `chartSelect`;
+- `ctx.viewport.contributeExtent(() => ({ y: [lo, hi] }))`, when you draw outside the raw columns' range.
+
+GPU building blocks: `createGlLineRenderer` + `glLineView`, `createGlAreaRenderer` + `glAreaView`,
+`createGlRectRenderer` + `glRectView`, `createGlPointRenderer` + `glPointView`, `createGlHeatmapRenderer` + `glHeatmapView`.
+Pass `ctx.requestGpu()` to them. They upload incrementally from `frame.syncs` and rebuild after a lost context.
+
+SVG building blocks: `createSvgArcRenderer`, `createSvgRadialRenderer`, `createSvgGlyphRenderer`.
+
+Transforms: `createStackTransform({ offset })`, `createBinTransform({ count | thresholds, domain })`.
+
+---
+
+## 14. Public exports (all from `'chart-gl'`)
+
+- Component and types: `ChartGL`, `ChartGLProps`, `ChartGLHandle`, `SeriesDefinition`, `PaddingOption`, `ChartGLError`, `ChartGLErrorCode`.
+- Chart types: `lineChart`, `areaChart`, `stackedAreaChart`, `barChart`, `stackedBarChart`, `histogram`, `accuracyCurve`,
+  `tsnePlot`, `designSpaceChart`, `pcaVisualization`, `attentionHeatmap`, `pieChart`, `radarChart`, `nucleotideLogoChart`,
+  `nucleotideTooltipContent`.
+- Feature plugins: `chartTicks`, `chartGrid`, `chartLabel`, `chartZoom`, `chartPan`, `chartSelectZoom`, `chartTooltip`,
+  `chartLegend`, `chartSelect`, `chartCrosshair`, `chartRangeSelector`, `chartRangeHandle`, `chartEvents`, `chartGroupLabels`.
+- Stores: `createColumnsStore`, `createColumnsStoreFromPoints`, `createMatrixStore`, `createRecordsStore`.
+- Renderers: `createGl{Line,Area,Rect,Point,Heatmap}Renderer`, `gl{Line,Area,Rect,Point,Heatmap}View`,
+  `createSvg{Arc,Radial,Glyph}Renderer`.
+- Transforms: `createStackTransform`, `createBinTransform`.
+- Types: every `*Options` interface, plus `ViewportOptions`, `ViewportApi`, `ViewportState`, `ViewportRequest`, `SeriesApi`,
+  `SeriesData`, `ColumnsInput`, `XYPoint`, `Hit`, `HoverEvent`, `SelectEvent`, `ChartEventMap`, `ChartTheme`, `PluginContext`,
+  `FeaturePlugin`, `ChartTypePlugin`, `ChartTypePluginInstance`, `LegendItem`, `HitTestResult`, `GestureCondition`, and others.

@@ -1,0 +1,70 @@
+import { Callout } from 'nextra/components'
+
+import { LiveExample } from '@/features/live-example'
+
+# chartZoom
+
+`chartZoom()` zooms a Cartesian chart with Ctrl/⌘ + wheel, a trackpad pinch, or a two-finger touch pinch. Pair it with [`chartPan`](/plugins/chart-pan/) to drag the view around. The two are separate, so a product can offer only the interaction it needs.
+Every option is listed in the generated [`ChartZoomOptions` reference](/api/interfaces/ChartZoomOptions/), and the factory in [`chartZoom`](/api/functions/chartZoom/).
+
+## Zooming a million points
+
+Hold Ctrl (⌘ on macOS) and scroll over the plot, or pinch on a trackpad or touch screen. Scrolling without a modifier scrolls this page as usual. The checkboxes call the plugin's `update`: nothing is reinstalled.
+
+<LiveExample name="chart-zoom-basic" />
+
+| Gesture | What it zooms |
+|---|---|
+| Ctrl/⌘ + wheel | x, about the pointer. Scrolling up zooms in. |
+| Ctrl/⌘ + Alt + wheel | x by the horizontal scroll and y by the vertical scroll, each about the pointer. |
+| Shift, with either of the above | Five times faster. |
+| Trackpad pinch | x, about the pinch, like Ctrl + wheel. |
+| Two-finger touch pinch | The axis the fingers are more spread along when the second one lands. The data under each finger stays under that finger. |
+
+| Option | Default | What it does |
+|---|---|---|
+| `x`, `y` | `true` | Whether each axis zooms. |
+| `wheel` | `true` | Ctrl/⌘ + wheel and trackpad pinch. When off, the browser handles them, zooming the page. |
+| `touch` | `true` | Two-finger touch pinch. When on, pinching over the plot zooms the chart, not the page. |
+
+## The modifier key keeps pages scrollable
+
+A plain wheel never zooms: a page full of charts scrolls normally over them. Only Ctrl/⌘ + wheel is taken, and then the page neither scrolls nor zooms.
+
+Only the plot area listens. Over the padding around it, such as over the axes, the browser handles Ctrl + wheel and zooms the page.
+
+## A reset button is yours to build
+
+The plugin draws no controls. Your app resets the view through the chart's handle, as the **Reset zoom** button above does:
+
+```tsx
+const chartRef = useRef<ChartGLHandle>(null);
+
+<ChartGL ref={chartRef} plugins={[lineChart(), chartZoom()]} series={series} />
+<button type="button" onClick={() => chartRef.current?.viewport.reset()}>Reset zoom</button>
+```
+
+`viewport.reset()` restores the initial domains and modes, the ones from the `viewport` prop, or auto-fit when it gives none.
+
+## Zooming stops auto-fit and follow
+
+The first zoom puts both axes in `fixed` mode, as time-chart did. An auto-fitted chart stops refitting new data, and a streaming chart in `follow` mode stops scrolling, so the view stays where the user put it. `viewport.reset()` brings back auto-fit or following.
+
+## The viewport has the last word
+
+The plugin never changes a scale. It asks the viewport for a new domain, and the viewport applies the constraints you set on it: domain bounds, minimum and maximum extent, and aspect lock.
+
+- Zooming in stops at the minimum extent, keeping the point under the pointer in place. Further steps change nothing and emit no `viewportchange`.
+- With the default data-tracking bounds, zooming out stops at the data's extent.
+
+```tsx
+<ChartGL viewport={{ x: { minExtent: 10 } }} plugins={[lineChart(), chartZoom()]} series={series} />
+```
+
+## Smooth with millions of points
+
+Zooming touches no data and no WebGL state. Each wheel or touch event only works out a new domain. The chart redraws once per animation frame, however many events arrive, and `onViewportChange` fires at most once per frame.
+
+<Callout type="info">
+  `chartZoom` supports Cartesian charts only. On a polar chart it's rejected with `UNSUPPORTED_COORDINATES`: development builds throw, and production builds skip it and report the error through `onError`. Zoom has no keyboard equivalent in this version.
+</Callout>
