@@ -1,8 +1,34 @@
 {
   "name": "chart-gl",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A WebGL2 React chart library: one ChartGL component, extended by plugins.",
   "license": "MIT",
+  "author": "Nidhal Bettaibi",
+  "homepage": "https://github.com/bettaibi/chart-gl/tree/main/chart-gl#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bettaibi/chart-gl.git",
+    "directory": "chart-gl"
+  },
+  "bugs": {
+    "url": "https://github.com/bettaibi/chart-gl/issues"
+  },
+  "keywords": [
+    "react",
+    "chart",
+    "charts",
+    "webgl",
+    "webgl2",
+    "gpu",
+    "data-visualization",
+    "plot",
+    "line-chart",
+    "scatter-plot",
+    "heatmap",
+    "streaming",
+    "d3",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -12,7 +38,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "scripts": {
     "dev": "pnpm run \"/dev:/\"",
